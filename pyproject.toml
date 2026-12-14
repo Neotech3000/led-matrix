@@ -5,7 +5,7 @@ description = "Desktop app for the Framework Laptop 16 LED Matrix input modules"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-authors = [{ name = "Enoch Lawrence", email = "ee.adjahoe@gmail.com" }]
+authors = [{ name = "Enoch Lawrence", email = "82902033+Neotech3000@users.noreply.github.com" }]
 keywords = ["framework", "laptop-16", "led-matrix", "linux", "windows", "macos"]
 classifiers = [
     "License :: OSI Approved :: MIT License",

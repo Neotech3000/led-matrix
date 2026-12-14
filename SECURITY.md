@@ -10,7 +10,7 @@ LED Matrix talks to USB serial devices on your machine and serves a local HTTP c
 
 ## Reporting a vulnerability
 
-Please email **ee.adjahoe@gmail.com** rather than opening a public issue if:
+Please email **82902033+Neotech3000@users.noreply.github.com** rather than opening a public issue if:
 
 - the HTTP API can be abused remotely in a default install,
 - a crafted USB payload or frame can do more than light LEDs,
