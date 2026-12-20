@@ -19,6 +19,17 @@ CHROME_FLAGS = (
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-sync",
+    "--disable-extensions",
+    "--disable-component-update",
+    "--disable-background-networking",
+    "--disable-default-apps",
+    "--disable-hang-monitor",
+    "--disable-popup-blocking",
+    "--disable-prompt-on-repost",
+    "--metrics-recording-only",
+    "--password-store=basic",
+    "--renderer-process-limit=1",
+    "--disable-features=Translate,MediaRouter,OptimizationHints,InterestFeedContentSuggestions",
     "--window-size=1480,900",
 )
 
@@ -106,6 +117,7 @@ def window_command(url: str) -> list[str] | None:
         ]
         if sys.platform.startswith("linux"):
             command.append("--class=led-matrix")
+            command.append("--ozone-platform-hint=auto")
         command.extend(CHROME_FLAGS)
         return command
     if sys.platform.startswith("linux"):

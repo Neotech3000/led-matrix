@@ -133,6 +133,11 @@ That removes the `led-matrix` launcher, the app-menu entry, and the icon. It doe
 - The live preview stays in the **middle**; the catalog is split left/right of it.
 - **Omarchy themes:** on Omarchy/Arch the control chrome (buttons, type chips, group bubbles, hearts, sliders, selection, focus rings) follows the active theme in `~/.config/omarchy/current/theme` or `~/.local/state/omarchy/current/theme`. Colors come from `colors.toml`, or from Alacritty / Kitty / Waybar when that file is missing. Switching themes updates the window live — no restart. **The app background stays black**; theme wallpaper and light theme backgrounds are not painted onto the page. Without Omarchy (Windows, macOS, a plain VM) the UI keeps the original amber accents.
 
+### What's new in 2.8.5
+
+- The live well preview no longer rebuilds a radial glow for every LED on every frame. LED sprites are cached, unchanged frames are skipped, and the preview pauses while the window is hidden or minimized. Hardware wells keep running either way.
+- The Chromium app window starts with a leaner process set so the control UI pulls less GPU and VRAM while it sits open.
+
 ### What's new in 2.8.4
 
 - **Reload** rediscovers the LED modules and refreshes the window — use it if a well goes blank, the app looks stuck, or you unplugged and moved the matrices.

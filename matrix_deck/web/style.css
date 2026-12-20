@@ -459,9 +459,10 @@ body.dragging-card .module.drop-hover .bezel { border-color: var(--accent); }
   user-select: none;
   -webkit-user-select: none;
   overscroll-behavior: none;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.05), 0 16px 36px rgba(0,0,0,0.35);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.05), 0 8px 18px rgba(0,0,0,0.28);
   display: flex;
   justify-content: center;
+  contain: layout paint;
 }
 .bezel:focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; }
 .bezel { transition: border-color 300ms ease, box-shadow 300ms ease, opacity 1000ms ease; }
@@ -469,9 +470,8 @@ body.dragging-card .module.drop-hover .bezel { border-color: var(--accent); }
   border-color: var(--accent-75);
   box-shadow:
     inset 0 1px 0 rgba(255,255,255,0.05),
-    0 16px 36px rgba(0,0,0,0.35),
-    0 0 0 1px var(--accent-35),
-    0 0 28px var(--accent-35);
+    0 8px 18px rgba(0,0,0,0.28),
+    0 0 0 1px var(--accent-35);
 }
 canvas {
   display: block;
@@ -482,6 +482,7 @@ canvas {
   pointer-events: auto;
   touch-action: none;
   cursor: crosshair;
+  contain: paint;
 }
 
 .hud {

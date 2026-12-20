@@ -25,6 +25,10 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(cmd[0], "/usr/bin/chromium")
         self.assertTrue(any(part.startswith("--app=") for part in cmd))
         self.assertIn("--class=led-matrix", cmd)
+        self.assertIn("--ozone-platform-hint=auto", cmd)
+        self.assertIn("--disable-extensions", cmd)
+        self.assertIn("--renderer-process-limit=1", cmd)
+        self.assertIn("--disable-background-networking", cmd)
 
     def test_falls_back_to_firefox(self):
         def fake_which(name):

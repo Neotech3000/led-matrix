@@ -217,23 +217,120 @@ async function refreshTheme(force) {
   }
 }
 
+const PREVIEW_DPR_CAP = 1.5;
+const LED_LEVELS = 24;
+const PREVIEW_MS = 50;
+const HIDDEN_PREVIEW_MS = 1000;
+const matrixSurfaces = new WeakMap();
+let ledAtlas = null;
+let previewLoopTimer = 0;
+const lastThumbPixels = { left: null, right: null };
+
+function previewDpr() {
+  return Math.min(window.devicePixelRatio || 1, PREVIEW_DPR_CAP);
+}
+
 function canvasSize(canvas) {
   const cssW = canvas.clientWidth || 126;
   const cssH = canvas.clientHeight || Math.round(cssW * (HEIGHT / WIDTH) * 0.92);
   return { cssW, cssH };
 }
 
-function drawMatrix(ctx, canvas, pixels) {
-  const dpr = window.devicePixelRatio || 1;
-  const { cssW, cssH } = canvasSize(canvas);
-  if (canvas.width !== Math.floor(cssW * dpr) || canvas.height !== Math.floor(cssH * dpr)) {
-    canvas.width = Math.floor(cssW * dpr);
-    canvas.height = Math.floor(cssH * dpr);
+function pixelsEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < PIXELS; i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return false;
   }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, cssW, cssH);
-  ctx.fillStyle = "#07080a";
-  ctx.fillRect(0, 0, cssW, cssH);
+  return true;
+}
+
+function ledLevel(value) {
+  const v = (value || 0) / 255;
+  if (v < 0.02) return 0;
+  return Math.max(1, Math.min(LED_LEVELS - 1, Math.round(v * (LED_LEVELS - 1))));
+}
+
+function buildLedAtlas(led, dpr) {
+  const glowR = led * 3.2;
+  const cssSize = glowR * 2;
+  const px = Math.max(2, Math.ceil(cssSize * dpr));
+  const sheet = document.createElement("canvas");
+  sheet.width = px * (LED_LEVELS - 1);
+  sheet.height = px;
+  const sctx = sheet.getContext("2d");
+  for (let level = 1; level < LED_LEVELS; level++) {
+    const v = level / (LED_LEVELS - 1);
+    const ox = (level - 1) * cssSize;
+    sctx.setTransform(dpr, 0, 0, dpr, ox * dpr, 0);
+    const cx = cssSize / 2;
+    const cy = cssSize / 2;
+    const glow = sctx.createRadialGradient(cx, cy, 0, cx, cy, glowR);
+    glow.addColorStop(0, `rgba(255, 244, 208, ${0.18 + v * 0.55})`);
+    glow.addColorStop(0.45, `rgba(255, 186, 92, ${v * 0.22})`);
+    glow.addColorStop(1, "rgba(255, 116, 79, 0)");
+    sctx.fillStyle = glow;
+    sctx.beginPath();
+    sctx.arc(cx, cy, glowR, 0, Math.PI * 2);
+    sctx.fill();
+    sctx.beginPath();
+    sctx.arc(cx, cy, led, 0, Math.PI * 2);
+    sctx.fillStyle = `rgba(255, 248, 230, ${0.25 + v * 0.75})`;
+    sctx.fill();
+  }
+  return { key: `${led.toFixed(3)}|${dpr}`, led, dpr, cssSize, px, sheet };
+}
+
+function ensureLedAtlas(led, dpr) {
+  const key = `${led.toFixed(3)}|${dpr}`;
+  if (ledAtlas && ledAtlas.key === key) return ledAtlas;
+  ledAtlas = buildLedAtlas(led, dpr);
+  return ledAtlas;
+}
+
+function surfaceFor(canvas) {
+  let surface = matrixSurfaces.get(canvas);
+  if (!surface) {
+    surface = { bg: document.createElement("canvas"), key: "", pixels: null };
+    matrixSurfaces.set(canvas, surface);
+  }
+  return surface;
+}
+
+function rebuildMatrixBackground(surface, cssW, cssH, dpr, atlas, pad, gap, cellW, cellH) {
+  const bg = surface.bg;
+  bg.width = Math.floor(cssW * dpr);
+  bg.height = Math.floor(cssH * dpr);
+  const bctx = bg.getContext("2d", { alpha: false });
+  bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  bctx.fillStyle = "#07080a";
+  bctx.fillRect(0, 0, cssW, cssH);
+  bctx.fillStyle = "#14161c";
+  for (let y = 0; y < HEIGHT; y++) {
+    for (let x = 0; x < WIDTH; x++) {
+      const cx = pad + x * (cellW + gap) + cellW / 2;
+      const cy = pad + y * (cellH + gap) + cellH / 2;
+      bctx.beginPath();
+      bctx.arc(cx, cy, atlas.led * 1.05, 0, Math.PI * 2);
+      bctx.fill();
+    }
+  }
+}
+
+function drawMatrix(ctx, canvas, pixels) {
+  const dpr = previewDpr();
+  const { cssW, cssH } = canvasSize(canvas);
+  const pixelW = Math.max(1, Math.floor(cssW * dpr));
+  const pixelH = Math.max(1, Math.floor(cssH * dpr));
+  const resized = canvas.width !== pixelW || canvas.height !== pixelH;
+  if (resized) {
+    canvas.width = pixelW;
+    canvas.height = pixelH;
+  }
+  const surface = surfaceFor(canvas);
+  if (!resized && surface.key && pixelsEqual(surface.pixels, pixels)) {
+    return;
+  }
 
   const pad = 8;
   const gap = 3;
@@ -242,31 +339,37 @@ function drawMatrix(ctx, canvas, pixels) {
   const cellW = (usableW - gap * (WIDTH - 1)) / WIDTH;
   const cellH = (usableH - gap * (HEIGHT - 1)) / HEIGHT;
   const led = Math.min(cellW, cellH) * 0.42;
+  const atlas = ensureLedAtlas(led, dpr);
+  const layoutKey = `${pixelW}x${pixelH}|${atlas.key}|${cssW.toFixed(2)}x${cssH.toFixed(2)}`;
+  if (resized || surface.key !== layoutKey) {
+    rebuildMatrixBackground(surface, cssW, cssH, dpr, atlas, pad, gap, cellW, cellH);
+    surface.key = layoutKey;
+  }
 
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(surface.bg, 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const half = atlas.cssSize / 2;
   for (let y = 0; y < HEIGHT; y++) {
     for (let x = 0; x < WIDTH; x++) {
-      const v = (pixels[y * WIDTH + x] || 0) / 255;
+      const level = ledLevel(pixels[y * WIDTH + x]);
+      if (!level) continue;
       const cx = pad + x * (cellW + gap) + cellW / 2;
       const cy = pad + y * (cellH + gap) + cellH / 2;
-      ctx.beginPath();
-      ctx.arc(cx, cy, led * 1.05, 0, Math.PI * 2);
-      ctx.fillStyle = "#14161c";
-      ctx.fill();
-      if (v < 0.02) continue;
-      const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, led * 3.2);
-      glow.addColorStop(0, `rgba(255, 244, 208, ${0.18 + v * 0.55})`);
-      glow.addColorStop(0.45, `rgba(255, 186, 92, ${v * 0.22})`);
-      glow.addColorStop(1, "rgba(255, 116, 79, 0)");
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(cx, cy, led * 3.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(cx, cy, led, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(255, 248, 230, ${0.25 + v * 0.75})`;
-      ctx.fill();
+      ctx.drawImage(
+        atlas.sheet,
+        (level - 1) * atlas.px,
+        0,
+        atlas.px,
+        atlas.px,
+        cx - half,
+        cy - half,
+        atlas.cssSize,
+        atlas.cssSize
+      );
     }
   }
+  surface.pixels = Array.from(pixels);
 }
 
 function pill(el, side, value) {
@@ -808,7 +911,7 @@ function ensureCard(rail, item, index, row) {
 }
 
 function drawThumb(canvas, pixels) {
-  const ctx = canvas.getContext("2d", { alpha: false });
+  const ctx = canvas._thumbCtx || (canvas._thumbCtx = canvas.getContext("2d", { alpha: false }));
   if (!ctx) return;
   ctx.fillStyle = "#07080a";
   ctx.fillRect(0, 0, THUMB_W, THUMB_H);
@@ -884,9 +987,13 @@ function drawPlayingThumbs() {
       const canvas = entry.el.querySelector("canvas.thumb");
       if (!canvas) continue;
       entry.el.classList.add("show-thumb");
+      if (canvas.dataset.drawn === id && pixelsEqual(lastThumbPixels[side], lastPixels[side])) continue;
       drawThumb(canvas, lastPixels[side]);
+      canvas.dataset.drawn = id;
     }
   }
+  lastThumbPixels.left = lastPixels.left.slice();
+  lastThumbPixels.right = lastPixels.right.slice();
 }
 
 function clearDropTargets() {
@@ -2258,9 +2365,11 @@ async function tick() {
       reconcileOverlay(side, data[side]);
       lastPixels[side] = mergeOverlay(side, data[side]);
     }
-    drawMatrix(leftCtx, leftCanvas, lastPixels.left);
-    drawMatrix(rightCtx, rightCanvas, lastPixels.right);
-    drawPlayingThumbs();
+    if (!previewHidden()) {
+      drawMatrix(leftCtx, leftCanvas, lastPixels.left);
+      drawMatrix(rightCtx, rightCanvas, lastPixels.right);
+      drawPlayingThumbs();
+    }
     const leftLabel = animName(data.left_anim);
     const rightLabel = animName(data.right_anim);
     if (leftName.textContent !== leftLabel) leftName.textContent = leftLabel;
@@ -2700,6 +2809,8 @@ window.addEventListener("resize", () => {
   lastLibKey = "";
   maybeRenderLibrary();
   scheduleWindows();
+  redraw("left");
+  redraw("right");
 });
 bindDropTargets();
 if (typeof narrowQuery.addEventListener === "function") narrowQuery.addEventListener("change", onNarrowChange);
@@ -2715,10 +2826,37 @@ if (newSceneBtn) newSceneBtn.addEventListener("click", beginNewScene);
 loadCatalog("");
 loadLibrary();
 refreshTheme(true);
-setInterval(() => refreshTheme(false), 3000);
+setInterval(() => {
+  if (!document.hidden) refreshTheme(false);
+}, 3000);
 
-function loop() {
-  tick().finally(() => setTimeout(loop, 50));
+function previewHidden() {
+  return document.hidden || document.visibilityState === "hidden";
 }
 
-loop();
+function schedulePreviewLoop(delay) {
+  if (previewLoopTimer) window.clearTimeout(previewLoopTimer);
+  previewLoopTimer = window.setTimeout(previewLoop, delay);
+}
+
+function previewLoop() {
+  previewLoopTimer = 0;
+  if (previewHidden()) {
+    schedulePreviewLoop(HIDDEN_PREVIEW_MS);
+    return;
+  }
+  tick().finally(() => schedulePreviewLoop(previewHidden() ? HIDDEN_PREVIEW_MS : PREVIEW_MS));
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (previewHidden()) {
+    stopHoverThumb();
+    schedulePreviewLoop(HIDDEN_PREVIEW_MS);
+    return;
+  }
+  redraw("left");
+  redraw("right");
+  schedulePreviewLoop(0);
+});
+
+previewLoop();
