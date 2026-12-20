@@ -73,8 +73,9 @@ const GLOBAL_KEYS = [
   ["2", "Send keys to the right well"],
   ["F", "Favorite or unfavorite what the focused well is playing"],
   ["?", "Open or close this sheet"],
-  ["Reload", "Rediscover the LED modules and refresh this window"],
+  ["Reload", "Reconnect the LED modules — close stale USB ports, rescan, and reconnect"],
   ["Swap L/R", "Switch which module is Left and which is Right"],
+  ["Stop", "Stop the background engine and turn the wells off. Closing this window leaves them running"],
   ["Esc", "Close this sheet, leave selection mode, or clear search"],
   ["Tab / Enter", "In search: Tab fills the best match, Enter plays it on the focused well"],
   ["Enter / Space", "On a card: play it on the focused well"],
@@ -90,6 +91,7 @@ const leftBezel = document.getElementById("left-bezel");
 const rightBezel = document.getElementById("right-bezel");
 const leftCtx = leftCanvas.getContext("2d", { alpha: false });
 const rightCtx = rightCanvas.getContext("2d", { alpha: false });
+const daemonPill = document.getElementById("daemon-pill");
 const leftPill = document.getElementById("left-pill");
 const rightPill = document.getElementById("right-pill");
 const leftName = document.getElementById("left-name");
@@ -103,6 +105,10 @@ const speedValue = document.getElementById("speed-value");
 const randomBtn = document.getElementById("random-btn");
 const reloadBtn = document.getElementById("reload-btn");
 const swapBtn = document.getElementById("swap-btn");
+const stopBtn = document.getElementById("stop-btn");
+const stopConfirm = document.getElementById("stop-confirm");
+const stopYes = document.getElementById("stop-yes");
+const stopNo = document.getElementById("stop-no");
 const helpBtn = document.getElementById("help-btn");
 const helpSheet = document.getElementById("help-sheet");
 const helpBody = document.getElementById("help-body");
@@ -372,11 +378,57 @@ function drawMatrix(ctx, canvas, pixels) {
   surface.pixels = Array.from(pixels);
 }
 
-function pill(el, side, value) {
+function hardwareLabel(value) {
+  const raw = String(value || "simulated");
+  if (raw === "simulated") return "simulated";
+  if (raw === "disconnected") return "disconnected";
+  if (raw === "error") return "error";
+  return raw.replace(/^.*\//, "");
+}
+
+function pill(el, side, value, error) {
+  if (!el) return;
   const live = value && !["simulated", "disconnected", "error"].includes(value);
+  const bad = value === "error" || value === "disconnected";
   el.classList.toggle("live", !!live);
-  const short = String(value || "simulated").replace(/^.*\//, "");
+  el.classList.toggle("error", value === "error");
+  el.classList.toggle("warn", value === "disconnected");
+  const short = hardwareLabel(value);
   el.textContent = `${side} · ${short}`;
+  el.title = error ? `${side}: ${error}` : `${side} · ${short}`;
+}
+
+function applyHardware(hardware) {
+  const hw = hardware || {};
+  pill(leftPill, "Left", hw.left, hw.leftError);
+  pill(rightPill, "Right", hw.right, hw.rightError);
+}
+
+function setDaemonPill(running) {
+  if (!daemonPill) return;
+  daemonPill.classList.toggle("live", !!running);
+  daemonPill.classList.toggle("error", !running);
+  daemonPill.textContent = running ? "Background · running" : "Background · stopped";
+}
+
+function hardwareToast(hardware) {
+  const hw = hardware || {};
+  const left = hardwareLabel(hw.left);
+  const right = hardwareLabel(hw.right);
+  const leftOk = hw.left && !["simulated", "disconnected", "error"].includes(hw.left);
+  const rightOk = hw.right && !["simulated", "disconnected", "error"].includes(hw.right);
+  if (hw.left === "simulated" && hw.right === "simulated") {
+    toast("Simulator only — no USB modules in this session");
+    return;
+  }
+  if (leftOk && rightOk) {
+    toast(`Reconnected · Left ${left} · Right ${right}`);
+    return;
+  }
+  const bits = [];
+  bits.push(leftOk ? `Left ${left}` : `Left ${left}${hw.leftError ? ` — ${hw.leftError}` : ""}`);
+  bits.push(rightOk ? `Right ${right}` : `Right ${right}${hw.rightError ? ` — ${hw.rightError}` : ""}`);
+  toast(bits.join(" · "), { kind: leftOk || rightOk ? "" : "error", duration: 3200 });
 }
 
 function catalogItem(id) {
@@ -2334,8 +2386,10 @@ function setOffline(on) {
   offline = on;
   document.body.classList.toggle("offline", on);
   if (on) {
+    setDaemonPill(false);
     toast("Offline — retrying", { kind: "error", duration: 2200 });
   } else {
+    setDaemonPill(true);
     toast("Back online");
   }
 }
@@ -2378,8 +2432,8 @@ async function tick() {
     const rightHudText = hudText("right", data);
     if (leftHud.textContent !== leftHudText) leftHud.textContent = leftHudText;
     if (rightHud.textContent !== rightHudText) rightHud.textContent = rightHudText;
-    pill(leftPill, "Left", data.hardware.left);
-    pill(rightPill, "Right", data.hardware.right);
+    applyHardware(data.hardware);
+    setDaemonPill(!offline);
     if (document.activeElement !== brightnessEl) brightnessEl.value = data.brightness;
     if (document.activeElement !== speedEl && typeof data.speed === "number") {
       speedEl.value = Math.round(data.speed * 100);
@@ -2452,7 +2506,7 @@ function renderHelp() {
 
   rows.push('<section class="help-section"><h3>How it works</h3>');
   rows.push(
-    "<p>The library is split across the two rails — first half on the left, second half on the right — so each column is half as long. A card plays on the well its rail belongs to; drag it onto either well or use the <strong>L</strong>/<strong>R</strong> badges to send it to the other side. Heart a card to favorite it. Click a group name to view it, or its <strong>+</strong> to add many cards at once. <strong>Save scene</strong> keeps both wells plus brightness and speed, with an optional daily window. <strong>Idle dim</strong> fades both wells after a quiet spell and any input brings them back. <strong>Reload</strong> rediscovers the modules and refreshes this window if a well goes blank or you moved them. <strong>Swap L/R</strong> flips which physical module is Left if detection got it backwards — it sticks. Double-click a slider to reset it.</p>"
+    "<p>The library is split across the two rails — first half on the left, second half on the right — so each column is half as long. A card plays on the well its rail belongs to; drag it onto either well or use the <strong>L</strong>/<strong>R</strong> badges to send it to the other side. Heart a card to favorite it. Click a group name to view it, or its <strong>+</strong> to add many cards at once. <strong>Save scene</strong> keeps both wells plus brightness and speed, with an optional daily window. <strong>Idle dim</strong> fades both wells after a quiet spell and any input brings them back. <strong>Reload</strong> closes stale USB ports, rescans the LED modules, and reconnects if a well goes blank, you unplugged them, or the laptop just woke up. Closing this window leaves the wells running. <strong>Stop</strong> shuts the background engine down and turns the wells off. <strong>Swap L/R</strong> flips which physical module is Left if detection got it backwards — it sticks. Double-click a slider to reset it.</p>"
   );
   rows.push("</section>");
 
@@ -2649,13 +2703,47 @@ function applySwap(on) {
 if (reloadBtn) {
   reloadBtn.addEventListener("click", async () => {
     reloadBtn.disabled = true;
-    toast("Reconnecting modules…");
-    try {
-      await postJson("/api/reload", {});
-    } catch (err) {
-      /* still refresh the window so a stuck UI recovers */
+    reloadBtn.classList.add("busy");
+    reloadBtn.textContent = "Reconnecting…";
+    toast("Closing stale ports and rescanning modules…");
+    const data = await postJson("/api/reload", {});
+    reloadBtn.disabled = false;
+    reloadBtn.classList.remove("busy");
+    reloadBtn.textContent = "Reload";
+    if (data && data.ok) {
+      applyHardware(data.hardware);
+      hardwareToast(data.hardware);
+      lastLibKey = "";
+      loadCatalog("");
+      loadLibrary();
+    } else {
+      toast("Could not reconnect the LED modules", { kind: "error", duration: 2800 });
     }
-    window.location.reload();
+  });
+}
+
+function setStopConfirm(on) {
+  if (stopConfirm) stopConfirm.classList.toggle("hidden", !on);
+  const ctl = document.getElementById("stop-ctl");
+  if (ctl) ctl.classList.toggle("confirming", !!on);
+}
+
+if (stopBtn) {
+  stopBtn.addEventListener("click", () => setStopConfirm(true));
+}
+if (stopNo) {
+  stopNo.addEventListener("click", () => setStopConfirm(false));
+}
+if (stopYes) {
+  stopYes.addEventListener("click", async () => {
+    stopYes.disabled = true;
+    const data = await postJson("/api/quit", {});
+    stopYes.disabled = false;
+    setStopConfirm(false);
+    if (data && data.ok) {
+      setDaemonPill(false);
+      toast("LED Matrix stopped. The wells are off.", { duration: 2800 });
+    }
   });
 }
 
@@ -2667,8 +2755,7 @@ if (swapBtn) {
     if (data && data.ok) {
       applySwap(!!data.swapWells);
       if (data.hardware) {
-        pill(leftPill, "Left", data.hardware.left);
-        pill(rightPill, "Right", data.hardware.right);
+        applyHardware(data.hardware);
       }
       toast(data.swapWells ? "Left and right swapped" : "Left and right back to default");
     }

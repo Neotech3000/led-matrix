@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from functools import partial
@@ -83,6 +84,7 @@ class DeckHandler(SimpleHTTPRequestHandler):
             self._json(200, {"animations": catalog_meta(), "rev": catalog_revision()})
             return
         if path == "/api/health":
+            hardware = self.deck.hardware_info()
             self._json(
                 200,
                 {
@@ -90,6 +92,9 @@ class DeckHandler(SimpleHTTPRequestHandler):
                     "version": __version__,
                     "animations": len(catalog_meta()),
                     "catalogRev": catalog_revision(),
+                    "pid": os.getpid(),
+                    "daemon": True,
+                    "hardware": hardware,
                 },
             )
             return
@@ -290,7 +295,22 @@ class DeckHandler(SimpleHTTPRequestHandler):
             return
         if path == "/api/reload":
             info = self.deck.reload_hardware()
-            self._json(200, {"ok": True, "hardware": info, "swapWells": info["swap"]})
+            connected = [
+                side
+                for side in ("left", "right")
+                if info.get(side) not in ("simulated", "disconnected", "error", "", None)
+            ]
+            self._json(
+                200,
+                {
+                    "ok": True,
+                    "hardware": info,
+                    "swapWells": info["swap"],
+                    "connected": connected,
+                    "leftError": info.get("leftError") or "",
+                    "rightError": info.get("rightError") or "",
+                },
+            )
             return
         if path == "/api/swap":
             info = self.deck.toggle_swap()
@@ -330,8 +350,12 @@ class DeckHandler(SimpleHTTPRequestHandler):
             self.deck.stop()
         except Exception:
             pass
-        if self.httpd is not None:
-            self.httpd.shutdown()
+        httpd = self.httpd
+        if httpd is not None:
+            callback = getattr(httpd, "on_quit", None)
+            if callable(callback):
+                callback()
+            httpd.shutdown()
 
 
 def make_server(deck: Deck, host: str, port: int) -> ThreadingHTTPServer:

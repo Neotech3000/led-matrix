@@ -433,9 +433,73 @@ class EngineTests(unittest.TestCase):
                             self.assertEqual(status, 200)
                             frame = json.loads(raw)
                             self.assertTrue(frame["swapWells"])
+                            self.assertTrue(frame["daemon"])
                         finally:
                             httpd.shutdown()
                             httpd.server_close()
+
+    def test_reload_closes_stale_ports_and_rescans(self):
+        from matrix_deck.hardware import MatrixDevice
+
+        opened = []
+
+        class FakeMatrix:
+            def __init__(self, path, flip=False, brightness=180):
+                self.path = path
+                self.flip = flip
+                self.brightness = brightness
+                self.closed = False
+                self.connects = 0
+                opened.append(self)
+
+            def connect(self):
+                self.connects += 1
+
+            def close(self):
+                self.closed = True
+
+            def draw(self, pixels):
+                if self.closed:
+                    raise RuntimeError("stale port")
+
+            def set_brightness(self, value):
+                self.brightness = value
+
+            def sleep(self, sleeping=True):
+                return None
+
+        first = [
+            MatrixDevice(path="/dev/ttyACM0"),
+            MatrixDevice(path="/dev/ttyACM1"),
+        ]
+        second = [
+            MatrixDevice(path="/dev/ttyACM2"),
+            MatrixDevice(path="/dev/ttyACM3"),
+        ]
+        replies = [[], first, [], second]
+        scans = {"n": 0}
+
+        def fake_discover():
+            scans["n"] += 1
+            return replies.pop(0) if replies else second
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"HOME": tmp}):
+                with patch("matrix_deck.engine.HARDWARE_SETTLE_SECONDS", 0):
+                    with patch("matrix_deck.engine.HARDWARE_DISCOVER_GAP", 0):
+                        with patch("matrix_deck.engine.discover_matrices", side_effect=fake_discover):
+                            with patch("matrix_deck.engine.LedMatrix", FakeMatrix):
+                                deck = Deck()
+                                info = deck.attach_hardware()
+                                self.assertEqual(info["right"], "/dev/ttyACM0")
+                                stale = list(opened)
+                                info = deck.reload_hardware()
+                                self.assertTrue(all(hw.closed for hw in stale))
+                                self.assertEqual(info["right"], "/dev/ttyACM2")
+                                self.assertEqual(info["left"], "/dev/ttyACM3")
+                                self.assertGreaterEqual(scans["n"], 4)
+                                self.assertEqual(info["leftError"], "")
+                                deck.stop()
 
     def test_legacy_mirror_settings_are_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -754,7 +818,7 @@ class EngineTests(unittest.TestCase):
     def test_web_assets_exist(self):
         html = (WEB_ROOT / "index.html").read_text()
         self.assertIn("LED Matrix", html)
-        self.assertIn("?v=2.8.5", html)
+        self.assertIn("?v=2.9.0", html)
         self.assertNotIn("?v=2.4.1", html)
         self.assertNotIn("?v=2.5.0", html)
         self.assertNotIn("?v=2.6.0", html)
@@ -766,6 +830,7 @@ class EngineTests(unittest.TestCase):
         self.assertNotIn("?v=2.8.2", html)
         self.assertNotIn("?v=2.8.3", html)
         self.assertNotIn("?v=2.8.4", html)
+        self.assertNotIn("?v=2.8.5", html)
         self.assertIn('data-kind="omarchy"', html)
         self.assertIn('data-kind="windows"', html)
         self.assertIn('data-kind="linux"', html)
@@ -777,8 +842,11 @@ class EngineTests(unittest.TestCase):
         self.assertIn('id="idle-btn"', html)
         self.assertIn('id="reload-btn"', html)
         self.assertIn('id="swap-btn"', html)
+        self.assertIn('id="stop-btn"', html)
+        self.assertIn('id="daemon-pill"', html)
         self.assertIn("Reload", html)
         self.assertIn("Swap L/R", html)
+        self.assertIn("Stop", html)
         self.assertIn('id="idle-minutes"', html)
         self.assertNotIn('id="left-mirror"', html)
         self.assertNotIn('id="right-mirror"', html)
@@ -957,8 +1025,12 @@ class EngineTests(unittest.TestCase):
         self.assertIn("/api/idle", js)
         self.assertIn("/api/reload", js)
         self.assertIn("/api/swap", js)
+        self.assertIn("/api/quit", js)
         self.assertIn('id="reload-btn"', html)
         self.assertIn("function applySwap(", js)
+        self.assertIn("function applyHardware(", js)
+        self.assertIn("Closing stale ports and rescanning modules", js)
+        self.assertNotIn("window.location.reload()", js)
         self.assertNotIn("/api/mirror", js)
         self.assertIn("function renderScenes(", js)
         self.assertIn("function beginNewScene(", js)
@@ -977,6 +1049,8 @@ class EngineTests(unittest.TestCase):
         self.assertIn(".idle-btn", css)
         self.assertIn(".reload-btn", css)
         self.assertIn(".swap-btn", css)
+        self.assertIn(".stop-btn", css)
+        self.assertIn(".daemon", css)
         self.assertNotIn(".mirror-btn", css)
         self.assertIn("opacity 1000ms", css)
         self.assertIn("--card-h", css)
@@ -1005,6 +1079,7 @@ class EngineTests(unittest.TestCase):
         self.assertNotIn("radial-gradient", css)
         self.assertNotIn("#2a1a12", css)
         self.assertIn("workspace", css)
+        self.assertIn("148px", css)
         self.assertIn("240px", css)
         self.assertIn("scrollbar-color", css)
         self.assertIn(".type-filter", css)

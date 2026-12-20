@@ -25,6 +25,10 @@ IDLE_DIM_FRACTION = 0.08
 IDLE_DIM_FLOOR = 2
 RAMP_SECONDS = 1.0
 SCHEDULE_CHECK_SECONDS = 5.0
+HARDWARE_SETTLE_SECONDS = 0.18
+HARDWARE_DISCOVER_ATTEMPTS = 3
+HARDWARE_DISCOVER_GAP = 0.12
+HARDWARE_REATTACH_SECONDS = 2.0
 
 
 def schedule_matches(schedule: dict | None, moment: datetime) -> bool:
@@ -63,6 +67,8 @@ class Deck:
     right_hw: LedMatrix | None = None
     left_status: str = "simulated"
     right_status: str = "simulated"
+    left_error: str = ""
+    right_error: str = ""
     text: dict[str, str] = field(default_factory=lambda: {"left": "FRAMEWORK", "right": "FRAMEWORK"})
     random_mode: bool = False
     random_group: str | None = None
@@ -89,8 +95,11 @@ class Deck:
     _scheduled_scene: str | None = field(default=None, repr=False)
     _next_schedule_check: float = field(default=0.0, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _hw_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _stop: threading.Event = field(default_factory=threading.Event, repr=False)
     _thread: threading.Thread | None = field(default=None, repr=False)
+    _need_reattach: bool = field(default=False, repr=False)
+    _next_reattach: float = field(default=0.0, repr=False)
 
     def start(self) -> None:
         self.load_library()
@@ -489,8 +498,11 @@ class Deck:
                 "hardware": {
                     "left": self.left_status,
                     "right": self.right_status,
+                    "leftError": self.left_error,
+                    "rightError": self.right_error,
                 },
                 "swapWells": self.swap_wells,
+                "daemon": True,
             }
 
     def _loop(self) -> None:
@@ -511,34 +523,66 @@ class Deck:
                 self.right_anim.step(scaled, self.right_canvas)
                 left_pixels = self._frame("left")
                 right_pixels = self._frame("right")
+            self._maybe_reattach(now)
             self._push(left_pixels, right_pixels)
             remaining = interval - (time.monotonic() - now)
             if remaining > 0:
                 self._stop.wait(remaining)
 
+    def _drop_side(self, side: str, reason: str) -> None:
+        hw = self.left_hw if side == "left" else self.right_hw
+        if side == "left":
+            self.left_hw = None
+            self.left_status = "disconnected"
+            self.left_error = reason
+        else:
+            self.right_hw = None
+            self.right_status = "disconnected"
+            self.right_error = reason
+        self._need_reattach = True
+        if hw is None:
+            return
+        try:
+            hw.close()
+        except Exception:
+            pass
+
     def _push(self, left_pixels: bytes, right_pixels: bytes) -> None:
-        if self.left_hw is not None:
+        with self._lock:
+            left_hw = self.left_hw
+            right_hw = self.right_hw
+        if left_hw is not None:
             try:
-                self.left_hw.draw(left_pixels)
-                self.left_status = self.left_hw.path
-            except RuntimeError:
-                self.left_status = "disconnected"
-                try:
-                    self.left_hw.connect()
-                    self.left_status = self.left_hw.path
-                except RuntimeError:
-                    pass
-        if self.right_hw is not None:
+                left_hw.draw(left_pixels)
+                with self._lock:
+                    if self.left_hw is left_hw:
+                        self.left_status = left_hw.path
+                        self.left_error = ""
+            except RuntimeError as exc:
+                with self._lock:
+                    if self.left_hw is left_hw:
+                        self._drop_side("left", str(exc))
+        if right_hw is not None:
             try:
-                self.right_hw.draw(right_pixels)
-                self.right_status = self.right_hw.path
-            except RuntimeError:
-                self.right_status = "disconnected"
-                try:
-                    self.right_hw.connect()
-                    self.right_status = self.right_hw.path
-                except RuntimeError:
-                    pass
+                right_hw.draw(right_pixels)
+                with self._lock:
+                    if self.right_hw is right_hw:
+                        self.right_status = right_hw.path
+                        self.right_error = ""
+            except RuntimeError as exc:
+                with self._lock:
+                    if self.right_hw is right_hw:
+                        self._drop_side("right", str(exc))
+
+    def _maybe_reattach(self, now: float) -> None:
+        if self.simulate:
+            return
+        with self._lock:
+            both_missing = self.left_hw is None and self.right_hw is None
+            due = self._need_reattach or (both_missing and now >= self._next_reattach)
+        if not due:
+            return
+        self.attach_hardware()
 
     def _sleep_hw(self) -> None:
         for hw in (self.left_hw, self.right_hw):
@@ -555,6 +599,8 @@ class Deck:
             return {
                 "left": self.left_status,
                 "right": self.right_status,
+                "leftError": self.left_error,
+                "rightError": self.right_error,
                 "swap": self.swap_wells,
             }
 
@@ -563,56 +609,88 @@ class Deck:
             if hw is None:
                 continue
             try:
+                hw.sleep(True)
+            except Exception:
+                pass
+            try:
                 hw.close()
             except Exception:
                 pass
 
+    def _discover_ready(self) -> list:
+        """Re-enumerate USB serial nodes, retrying briefly after a replug."""
+        devices: list = []
+        attempts = max(1, int(HARDWARE_DISCOVER_ATTEMPTS))
+        for attempt in range(attempts):
+            devices = discover_matrices()
+            if devices or attempt == attempts - 1:
+                return devices
+            time.sleep(max(0.0, float(HARDWARE_DISCOVER_GAP)))
+        return devices
+
     def attach_hardware(self) -> dict:
         """Close current ports, rediscover modules, and connect with the saved swap."""
-        with self._lock:
-            old_left, old_right = self.left_hw, self.right_hw
-            self.left_hw = None
-            self.right_hw = None
-            swap = self.swap_wells
-            brightness = int(self.brightness)
-            flip_l, flip_r = self.flip_left, self.flip_right
-            pin_l, pin_r = self.pin_left, self.pin_right
-            simulate = self.simulate
-        self._close_ports(old_left, old_right)
-        if simulate:
+        with self._hw_lock:
             with self._lock:
-                self.left_status = "simulated"
-                self.right_status = "simulated"
+                old_left, old_right = self.left_hw, self.right_hw
+                self.left_hw = None
+                self.right_hw = None
+                swap = self.swap_wells
+                brightness = int(self.brightness)
+                flip_l, flip_r = self.flip_left, self.flip_right
+                pin_l, pin_r = self.pin_left, self.pin_right
+                simulate = self.simulate
+            self._close_ports(old_left, old_right)
+            if simulate:
+                with self._lock:
+                    self.left_status = "simulated"
+                    self.right_status = "simulated"
+                    self.left_error = ""
+                    self.right_error = ""
+                    self._need_reattach = False
+                return self.hardware_info()
+
+            settle = max(0.0, float(HARDWARE_SETTLE_SECONDS))
+            if settle:
+                time.sleep(settle)
+
+            devices = self._discover_ready()
+            left_dev, right_dev = assign_left_right(devices, left_path=pin_l, right_path=pin_r, swap=swap)
+            left_path = left_dev.path if left_dev else pin_l
+            right_path = right_dev.path if right_dev else pin_r
+
+            def _open(path: str | None, flip: bool) -> tuple[LedMatrix | None, str, str]:
+                if not path:
+                    return None, "disconnected", "No LED matrix found on this side."
+                matrix = LedMatrix(path, flip=flip, brightness=brightness)
+                try:
+                    matrix.connect()
+                    return matrix, matrix.path, ""
+                except (RuntimeError, OSError) as exc:
+                    message = friendly_connect_error(path, exc)
+                    warn(message)
+                    try:
+                        matrix.close()
+                    except Exception:
+                        pass
+                    return None, "error", message
+
+            left_hw, left_status, left_error = _open(left_path, flip_l)
+            right_hw, right_status, right_error = _open(right_path, flip_r)
+            with self._lock:
+                self.left_hw = left_hw
+                self.right_hw = right_hw
+                self.left_status = left_status
+                self.right_status = right_status
+                self.left_error = left_error
+                self.right_error = right_error
+                self._pushed_brightness = -1
+                self._need_reattach = False
+                self._next_reattach = time.monotonic() + HARDWARE_REATTACH_SECONDS
             return self.hardware_info()
 
-        devices = discover_matrices()
-        left_dev, right_dev = assign_left_right(devices, left_path=pin_l, right_path=pin_r, swap=swap)
-        left_path = left_dev.path if left_dev else pin_l
-        right_path = right_dev.path if right_dev else pin_r
-
-        def _open(path: str | None, flip: bool) -> tuple[LedMatrix | None, str]:
-            if not path:
-                return None, "disconnected"
-            matrix = LedMatrix(path, flip=flip, brightness=brightness)
-            try:
-                matrix.connect()
-                return matrix, matrix.path
-            except (RuntimeError, OSError) as exc:
-                warn(friendly_connect_error(path, exc))
-                return None, "error"
-
-        left_hw, left_status = _open(left_path, flip_l)
-        right_hw, right_status = _open(right_path, flip_r)
-        with self._lock:
-            self.left_hw = left_hw
-            self.right_hw = right_hw
-            self.left_status = left_status
-            self.right_status = right_status
-            self._pushed_brightness = -1
-        return self.hardware_info()
-
     def reload_hardware(self) -> dict:
-        """Rediscover USB modules after a freeze, unplug, or moving the wells."""
+        """Tear down stale serial ports, re-enumerate USB, and reconnect."""
         self.touch()
         return self.attach_hardware()
 
