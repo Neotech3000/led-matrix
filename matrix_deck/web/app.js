@@ -73,9 +73,10 @@ const GLOBAL_KEYS = [
   ["2", "Send keys to the right well"],
   ["F", "Favorite or unfavorite what the focused well is playing"],
   ["?", "Open or close this sheet"],
-  ["Reload", "Reconnect the LED modules — close stale USB ports, rescan, and reconnect"],
+  ["Reload", "Reconnect the LED modules — close stale USB ports, rescan, reconnect, and turn the wells back on"],
   ["Swap L/R", "Switch which module is Left and which is Right"],
-  ["Stop", "Stop the background engine and turn the wells off. Closing this window leaves them running"],
+  ["LEDs Off", "Blank the wells. The engine stays running so Reload or an animation can turn them back on"],
+  ["Quit", "Stop the background engine. Close this window and relaunch Matrix Deck to start again"],
   ["Esc", "Close this sheet, leave selection mode, or clear search"],
   ["Tab / Enter", "In search: Tab fills the best match, Enter plays it on the focused well"],
   ["Enter / Space", "On a card: play it on the focused well"],
@@ -105,10 +106,12 @@ const speedValue = document.getElementById("speed-value");
 const randomBtn = document.getElementById("random-btn");
 const reloadBtn = document.getElementById("reload-btn");
 const swapBtn = document.getElementById("swap-btn");
-const stopBtn = document.getElementById("stop-btn");
-const stopConfirm = document.getElementById("stop-confirm");
-const stopYes = document.getElementById("stop-yes");
-const stopNo = document.getElementById("stop-no");
+const ledsBtn = document.getElementById("leds-btn");
+const quitBtn = document.getElementById("quit-btn");
+const quitConfirm = document.getElementById("quit-confirm");
+const quitYes = document.getElementById("quit-yes");
+const quitNo = document.getElementById("quit-no");
+const engineStoppedEl = document.getElementById("engine-stopped");
 const helpBtn = document.getElementById("help-btn");
 const helpSheet = document.getElementById("help-sheet");
 const helpBody = document.getElementById("help-body");
@@ -161,6 +164,8 @@ let inputQueue = Promise.resolve();
 let lastLibKey = "";
 let narrow = narrowQuery.matches;
 let offline = false;
+let paused = false;
+let engineStopped = false;
 let lastReturnFocus = null;
 const pendingAnim = { left: null, right: null };
 let state = {
@@ -406,9 +411,26 @@ function applyHardware(hardware) {
 
 function setDaemonPill(running) {
   if (!daemonPill) return;
-  daemonPill.classList.toggle("live", !!running);
+  daemonPill.classList.toggle("live", !!running && !paused);
   daemonPill.classList.toggle("error", !running);
-  daemonPill.textContent = running ? "Background · running" : "Background · stopped";
+  daemonPill.classList.toggle("warn", !!running && paused);
+  if (!running) daemonPill.textContent = "Background · stopped";
+  else if (paused) daemonPill.textContent = "Background · LEDs off";
+  else daemonPill.textContent = "Background · running";
+}
+
+function applyPaused(on) {
+  paused = !!on;
+  document.body.classList.toggle("paused", paused);
+  if (ledsBtn) {
+    ledsBtn.textContent = paused ? "LEDs On" : "LEDs Off";
+    ledsBtn.classList.toggle("on", paused);
+    ledsBtn.setAttribute("aria-pressed", paused ? "true" : "false");
+    ledsBtn.title = paused
+      ? "Turn the LED wells back on"
+      : "Turn the LED wells off. The background engine stays running so Reload or an animation can turn them back on.";
+  }
+  if (!offline && !engineStopped) setDaemonPill(true);
 }
 
 function hardwareToast(hardware) {
@@ -524,19 +546,37 @@ function hudText(side, data) {
   return item ? item.description : "";
 }
 
+const MAX_TOASTS = 3;
+
 function toast(text, { kind = "", duration = 1500 } = {}) {
-  if (!toastsEl || !text) return;
+  if (!toastsEl || !text || engineStopped) return;
+  const existing = [...toastsEl.children].find((node) => node.dataset.toast === text);
+  if (existing) {
+    existing.classList.add("show");
+    window.clearTimeout(Number(existing.dataset.hideTimer) || 0);
+    window.clearTimeout(Number(existing.dataset.removeTimer) || 0);
+    existing.dataset.hideTimer = String(
+      window.setTimeout(() => {
+        existing.classList.remove("show");
+        existing.dataset.removeTimer = String(window.setTimeout(() => existing.remove(), 360));
+      }, duration)
+    );
+    return;
+  }
   const el = document.createElement("div");
   el.className = kind ? `toast ${kind}` : "toast";
+  el.dataset.toast = text;
   el.setAttribute("role", "status");
   el.textContent = text;
   toastsEl.appendChild(el);
-  while (toastsEl.children.length > 3) toastsEl.firstElementChild.remove();
+  while (toastsEl.children.length > MAX_TOASTS) toastsEl.firstElementChild.remove();
   requestAnimationFrame(() => el.classList.add("show"));
-  window.setTimeout(() => {
-    el.classList.remove("show");
-    window.setTimeout(() => el.remove(), 360);
-  }, duration);
+  el.dataset.hideTimer = String(
+    window.setTimeout(() => {
+      el.classList.remove("show");
+      el.dataset.removeTimer = String(window.setTimeout(() => el.remove(), 360));
+    }, duration)
+  );
 }
 
 function setFocus(side, { rebuild = true } = {}) {
@@ -1247,6 +1287,7 @@ function bindDropTargets() {
 }
 
 function post(path, body) {
+  if (engineStopped) return inputQueue;
   inputQueue = inputQueue.then(() =>
     fetch(path, {
       method: "POST",
@@ -1258,6 +1299,7 @@ function post(path, body) {
 }
 
 async function postJson(path, body) {
+  if (engineStopped) return null;
   try {
     const res = await fetch(path, {
       method: "POST",
@@ -1277,7 +1319,7 @@ async function postJson(path, body) {
     }
     return data;
   } catch {
-    toast("Couldn't reach the app — change not saved", { kind: "error", duration: 2600 });
+    if (!engineStopped) toast("Couldn't reach the app — change not saved", { kind: "error", duration: 2600 });
     return null;
   }
 }
@@ -2132,6 +2174,7 @@ async function assign(side, id) {
     });
   }
   await post("/api/animation", { side, id });
+  if (paused) applyPaused(false);
 }
 
 function showMarqueeFields() {
@@ -2319,7 +2362,7 @@ function continueDraw(event) {
 
 function onDocPointerDown(event) {
   if (helpOpen()) return;
-  if (event.target && event.target.closest && event.target.closest(".card, .badge, .heart, .card-add, .group-add, .selection-done, .selection-bar, .filing-banner, input, textarea, button, label, .meter, .random-btn, .reload-btn, .swap-btn, .search-wrap, .search-fill, .type-filter, .type-filters, .stage-tools, .groups, .group-bubble, .group-new, .group-random, .group-delete, .group-composer, .group-select, .scenes, .scene-chip, .scene-composer, .idle-ctl, .module-tools, .first-run, .toasts, .sheet-scrim")) {
+  if (event.target && event.target.closest && event.target.closest(".card, .badge, .heart, .card-add, .group-add, .selection-done, .selection-bar, .filing-banner, input, textarea, button, label, .meter, .random-btn, .reload-btn, .swap-btn, .leds-btn, .search-wrap, .search-fill, .type-filter, .type-filters, .stage-tools, .groups, .group-bubble, .group-new, .group-random, .group-delete, .group-composer, .group-select, .scenes, .scene-chip, .scene-composer, .idle-ctl, .module-tools, .first-run, .toasts, .sheet-scrim, .engine-stopped")) {
     return;
   }
   if (typeof event.button === "number" && event.button === 1) return;
@@ -2382,6 +2425,7 @@ function updateMeterLabels() {
 }
 
 function setOffline(on) {
+  if (engineStopped) return;
   if (on === offline) return;
   offline = on;
   document.body.classList.toggle("offline", on);
@@ -2394,7 +2438,41 @@ function setOffline(on) {
   }
 }
 
+function disableStaleControls() {
+  document.querySelectorAll("button, input, textarea, select").forEach((el) => {
+    el.disabled = true;
+  });
+}
+
+function enterEngineStopped() {
+  engineStopped = true;
+  offline = true;
+  paused = true;
+  document.body.classList.add("engine-stopped", "offline");
+  document.body.classList.remove("paused");
+  setDaemonPill(false);
+  if (leftPill) {
+    leftPill.textContent = "Left · offline";
+    leftPill.classList.remove("live");
+  }
+  if (rightPill) {
+    rightPill.textContent = "Right · offline";
+    rightPill.classList.remove("live");
+  }
+  if (toastsEl) toastsEl.replaceChildren();
+  disableStaleControls();
+  if (engineStoppedEl) engineStoppedEl.classList.remove("hidden");
+  if (previewLoopTimer) window.clearTimeout(previewLoopTimer);
+  previewLoopTimer = 0;
+  try {
+    window.close();
+  } catch {
+    /* Chromium app windows often ignore window.close(); the fallback screen stays up. */
+  }
+}
+
 async function tick() {
+  if (engineStopped) return;
   try {
     const res = await fetch("/api/frame", { cache: "no-store" });
     if (!res.ok) throw new Error("frame");
@@ -2433,6 +2511,7 @@ async function tick() {
     if (leftHud.textContent !== leftHudText) leftHud.textContent = leftHudText;
     if (rightHud.textContent !== rightHudText) rightHud.textContent = rightHudText;
     applyHardware(data.hardware);
+    applyPaused(!!data.paused);
     setDaemonPill(!offline);
     if (document.activeElement !== brightnessEl) brightnessEl.value = data.brightness;
     if (document.activeElement !== speedEl && typeof data.speed === "number") {
@@ -2469,6 +2548,7 @@ async function tick() {
       refreshTheme(true);
     }
   } catch (err) {
+    if (engineStopped) return;
     leftPill.textContent = "Left · offline";
     rightPill.textContent = "Right · offline";
     leftPill.classList.remove("live");
@@ -2506,7 +2586,7 @@ function renderHelp() {
 
   rows.push('<section class="help-section"><h3>How it works</h3>');
   rows.push(
-    "<p>The library is split across the two rails — first half on the left, second half on the right — so each column is half as long. A card plays on the well its rail belongs to; drag it onto either well or use the <strong>L</strong>/<strong>R</strong> badges to send it to the other side. Heart a card to favorite it. Click a group name to view it, or its <strong>+</strong> to add many cards at once. <strong>Save scene</strong> keeps both wells plus brightness and speed, with an optional daily window. <strong>Idle dim</strong> fades both wells after a quiet spell and any input brings them back. <strong>Reload</strong> closes stale USB ports, rescans the LED modules, and reconnects if a well goes blank, you unplugged them, or the laptop just woke up. Closing this window leaves the wells running. <strong>Stop</strong> shuts the background engine down and turns the wells off. <strong>Swap L/R</strong> flips which physical module is Left if detection got it backwards — it sticks. Double-click a slider to reset it.</p>"
+    "<p>The library is split across the two rails — first half on the left, second half on the right — so each column is half as long. A card plays on the well its rail belongs to; drag it onto either well or use the <strong>L</strong>/<strong>R</strong> badges to send it to the other side. Heart a card to favorite it. Click a group name to view it, or its <strong>+</strong> to add many cards at once. <strong>Save scene</strong> keeps both wells plus brightness and speed, with an optional daily window. <strong>Idle dim</strong> fades both wells after a quiet spell and any input brings them back. <strong>Reload</strong> closes stale USB ports, rescans the LED modules, reconnects, and turns the wells back on if they were off. Closing this window leaves the wells running. <strong>LEDs Off</strong> blanks the wells and leaves the engine running. <strong>Quit</strong> shuts the background engine down — close this window and relaunch Matrix Deck to start again. <strong>Swap L/R</strong> flips which physical module is Left if detection got it backwards — it sticks. Double-click a slider to reset it.</p>"
   );
   rows.push("</section>");
 
@@ -2702,6 +2782,7 @@ function applySwap(on) {
 
 if (reloadBtn) {
   reloadBtn.addEventListener("click", async () => {
+    if (engineStopped) return;
     reloadBtn.disabled = true;
     reloadBtn.classList.add("busy");
     reloadBtn.textContent = "Reconnecting…";
@@ -2712,6 +2793,7 @@ if (reloadBtn) {
     reloadBtn.textContent = "Reload";
     if (data && data.ok) {
       applyHardware(data.hardware);
+      applyPaused(!!data.paused);
       hardwareToast(data.hardware);
       lastLibKey = "";
       loadCatalog("");
@@ -2722,27 +2804,40 @@ if (reloadBtn) {
   });
 }
 
-function setStopConfirm(on) {
-  if (stopConfirm) stopConfirm.classList.toggle("hidden", !on);
-  const ctl = document.getElementById("stop-ctl");
+if (ledsBtn) {
+  ledsBtn.addEventListener("click", async () => {
+    if (engineStopped) return;
+    ledsBtn.disabled = true;
+    const data = await postJson("/api/pause", { paused: !paused });
+    ledsBtn.disabled = false;
+    if (data && data.ok) {
+      applyPaused(!!data.paused);
+      toast(data.paused ? "LEDs off. Reload or pick an animation to turn them back on." : "LEDs on");
+    }
+  });
+}
+
+function setQuitConfirm(on) {
+  if (quitConfirm) quitConfirm.classList.toggle("hidden", !on);
+  const ctl = document.getElementById("quit-ctl");
   if (ctl) ctl.classList.toggle("confirming", !!on);
 }
 
-if (stopBtn) {
-  stopBtn.addEventListener("click", () => setStopConfirm(true));
+if (quitBtn) {
+  quitBtn.addEventListener("click", () => setQuitConfirm(true));
 }
-if (stopNo) {
-  stopNo.addEventListener("click", () => setStopConfirm(false));
+if (quitNo) {
+  quitNo.addEventListener("click", () => setQuitConfirm(false));
 }
-if (stopYes) {
-  stopYes.addEventListener("click", async () => {
-    stopYes.disabled = true;
+if (quitYes) {
+  quitYes.addEventListener("click", async () => {
+    quitYes.disabled = true;
     const data = await postJson("/api/quit", {});
-    stopYes.disabled = false;
-    setStopConfirm(false);
+    setQuitConfirm(false);
     if (data && data.ok) {
-      setDaemonPill(false);
-      toast("LED Matrix stopped. The wells are off.", { duration: 2800 });
+      enterEngineStopped();
+    } else {
+      quitYes.disabled = false;
     }
   });
 }
@@ -2922,17 +3017,21 @@ function previewHidden() {
 }
 
 function schedulePreviewLoop(delay) {
+  if (engineStopped) return;
   if (previewLoopTimer) window.clearTimeout(previewLoopTimer);
   previewLoopTimer = window.setTimeout(previewLoop, delay);
 }
 
 function previewLoop() {
   previewLoopTimer = 0;
+  if (engineStopped) return;
   if (previewHidden()) {
     schedulePreviewLoop(HIDDEN_PREVIEW_MS);
     return;
   }
-  tick().finally(() => schedulePreviewLoop(previewHidden() ? HIDDEN_PREVIEW_MS : PREVIEW_MS));
+  tick().finally(() => {
+    if (!engineStopped) schedulePreviewLoop(previewHidden() ? HIDDEN_PREVIEW_MS : PREVIEW_MS);
+  });
 }
 
 document.addEventListener("visibilitychange", () => {

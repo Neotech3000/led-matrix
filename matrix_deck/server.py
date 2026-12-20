@@ -94,6 +94,7 @@ class DeckHandler(SimpleHTTPRequestHandler):
                     "catalogRev": catalog_revision(),
                     "pid": os.getpid(),
                     "daemon": True,
+                    "paused": self.deck.paused,
                     "hardware": hardware,
                 },
             )
@@ -293,6 +294,16 @@ class DeckHandler(SimpleHTTPRequestHandler):
                 return
             self._json(200, {"ok": True, "scene": scene, **self.deck.scenes_data()})
             return
+        if path == "/api/pause":
+            if "paused" in payload:
+                paused = bool(payload.get("paused"))
+            elif "on" in payload:
+                paused = not bool(payload.get("on"))
+            else:
+                paused = not self.deck.paused
+            info = self.deck.set_paused(paused)
+            self._json(200, {"ok": True, **info, "hardware": self.deck.hardware_info()})
+            return
         if path == "/api/reload":
             info = self.deck.reload_hardware()
             connected = [
@@ -309,6 +320,7 @@ class DeckHandler(SimpleHTTPRequestHandler):
                     "connected": connected,
                     "leftError": info.get("leftError") or "",
                     "rightError": info.get("rightError") or "",
+                    "paused": self.deck.paused,
                 },
             )
             return

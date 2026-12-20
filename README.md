@@ -93,7 +93,7 @@ Stay in the **same clone**. `git pull` is enough; do not install a second copy o
 
 1. `cd` into that `led-matrix` folder.
 2. `git pull` — fetches the latest code into this folder.
-3. **Stop the background engine**, not just the control window. Closing the window now leaves the Python daemon running on port **43173**, so a pull would keep serving the old UI. Use **Stop** in the window, or:
+3. **Quit the background engine**, not just the control window. Closing the window now leaves the Python daemon running on port **43173**, so a pull would keep serving the old UI. Use **Quit** in the window, or:
    - Linux / macOS: `python3 -m matrix_deck --stop`
    - Windows: `py -m matrix_deck --stop`
 4. Open it again (`led-matrix`, `python3 -m matrix_deck --gui`, or `py -m matrix_deck --gui`). That reuses a live daemon when the version matches, or starts a new one.
@@ -133,7 +133,17 @@ That removes the `led-matrix` launcher, the app-menu entry, and the icon. It doe
   - Windows: `%APPDATA%\led-matrix\library.json`
 - **Random** shuffles both wells through the catalog. Each loop stays up for 10–30 seconds. Click a card to stop. Sketch, falling sand, and every other draw mode stay out of the shuffle; utilities can appear (Timer starts at 60 seconds).
 - The live preview stays in the **middle**; the catalog is split left/right of it.
+- **LEDs Off** blanks both wells and keeps the background engine running. **LEDs On**, **Reload**, or picking an animation turns them back on.
+- **Reload** closes stale USB ports, rescans the LED modules, reconnects, and turns the wells back on if they were off.
+- **Quit** shuts the background engine down. If the control window stays open, it shows that the engine stopped — close it and relaunch Matrix Deck to start again.
 - **Omarchy themes:** on Omarchy/Arch the control chrome (buttons, type chips, group bubbles, hearts, sliders, selection, focus rings) follows the active theme in `~/.config/omarchy/current/theme` or `~/.local/state/omarchy/current/theme`. Colors come from `colors.toml`, or from Alacritty / Kitty / Waybar when that file is missing. Switching themes updates the window live — no restart. **The app background stays black**; theme wallpaper and light theme backgrounds are not painted onto the page. Without Omarchy (Windows, macOS, a plain VM) the UI keeps the original amber accents.
+
+### What's new in 2.9.1
+
+- **LEDs Off** blanks the wells and leaves the background engine running. **LEDs On**, **Reload**, or picking an animation turns them back on.
+- **Quit** is the intentional way to shut the background engine down. After Quit the control window closes when the browser allows it; otherwise it shows **Engine stopped — close this window and relaunch Matrix Deck to start again** and disables stale controls.
+- **Reload** reconnects in every state: running, LEDs off, and after a module is unplugged and plugged back in.
+- Toasts stack in a column with a gap, dedupe repeats, and keep at most three visible so error messages never overlap.
 
 ### What's new in 2.9.0
 
@@ -288,7 +298,7 @@ python3 -m matrix_deck --gui
 
 The GUI binds to `127.0.0.1` so only your user can control the panels. Do not pass `--host 0.0.0.0` on a shared network. Default port is **43173**. If Chrome/Chromium/Edge is missing, the URL is printed and the background engine keeps running.
 
-`--gui` starts a detached background engine when none is running, then opens the control window. Closing that window leaves the wells animating. Stop everything with **Stop** in the window or:
+`--gui` starts a detached background engine when none is running, then opens the control window. Closing that window leaves the wells animating. **LEDs Off** blanks the wells without quitting. Stop everything with **Quit** in the window or:
 
 ```bash
 python3 -m matrix_deck --stop

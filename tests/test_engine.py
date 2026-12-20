@@ -501,6 +501,113 @@ class EngineTests(unittest.TestCase):
                                 self.assertEqual(info["leftError"], "")
                                 deck.stop()
 
+    def test_pause_blanks_wells_and_reload_or_animation_resumes(self):
+        from matrix_deck.hardware import MatrixDevice
+
+        class FakeMatrix:
+            def __init__(self, path, flip=False, brightness=180):
+                self.path = path
+                self.flip = flip
+                self.brightness = brightness
+                self.closed = False
+                self.sleeping = False
+                self.frames = []
+
+            def connect(self):
+                self.sleeping = False
+
+            def close(self):
+                self.closed = True
+
+            def draw(self, pixels):
+                if self.closed:
+                    raise RuntimeError("stale port")
+                self.frames.append(bytes(pixels))
+
+            def set_brightness(self, value):
+                self.brightness = value
+
+            def sleep(self, sleeping=True):
+                self.sleeping = bool(sleeping)
+
+        devices = [
+            MatrixDevice(path="/dev/ttyACM0"),
+            MatrixDevice(path="/dev/ttyACM1"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"HOME": tmp}):
+                with patch("matrix_deck.engine.HARDWARE_SETTLE_SECONDS", 0):
+                    with patch("matrix_deck.engine.HARDWARE_DISCOVER_GAP", 0):
+                        with patch("matrix_deck.engine.discover_matrices", return_value=devices):
+                            with patch("matrix_deck.engine.LedMatrix", FakeMatrix):
+                                deck = Deck(fps=30)
+                                deck.attach_hardware()
+                                deck.start()
+                                try:
+                                    time.sleep(0.12)
+                                    self.assertFalse(deck.paused)
+                                    info = deck.set_paused(True)
+                                    self.assertTrue(info["paused"])
+                                    self.assertFalse(info["ledsOn"])
+                                    self.assertTrue(deck.left_hw.sleeping)
+                                    self.assertTrue(deck.right_hw.sleeping)
+                                    snap = deck.snapshot()
+                                    self.assertTrue(snap["paused"])
+                                    self.assertEqual(snap["left"], [0] * (9 * 34))
+                                    self.assertEqual(snap["right"], [0] * (9 * 34))
+                                    self.assertTrue(snap["daemon"])
+
+                                    deck.reload_hardware()
+                                    self.assertFalse(deck.paused)
+                                    self.assertFalse(deck.left_hw.sleeping)
+                                    snap = deck.snapshot()
+                                    self.assertFalse(snap["paused"])
+                                    self.assertGreater(sum(snap["left"]) + sum(snap["right"]), 0)
+
+                                    deck.set_paused(True)
+                                    deck.set_animation("left", "clock")
+                                    self.assertFalse(deck.paused)
+                                    self.assertEqual(deck.left_id, "clock")
+                                    self.assertFalse(deck.left_hw.sleeping)
+                                finally:
+                                    deck.stop()
+
+    def test_pause_reload_and_quit_endpoints(self):
+        deck = Deck()
+        httpd, base = _serve(deck)
+        try:
+            status, raw = _get(f"{base}/api/health")
+            self.assertEqual(status, 200)
+            health = json.loads(raw)
+            self.assertFalse(health["paused"])
+            status, data = _post(f"{base}/api/pause", {"paused": True})
+            self.assertEqual(status, 200)
+            self.assertTrue(data["ok"])
+            self.assertTrue(data["paused"])
+            status, raw = _get(f"{base}/api/frame")
+            frame = json.loads(raw)
+            self.assertTrue(frame["paused"])
+            self.assertEqual(frame["left"], [0] * (9 * 34))
+            status, data = _post(f"{base}/api/animation", {"side": "left", "id": "clock"})
+            self.assertEqual(status, 200)
+            status, raw = _get(f"{base}/api/frame")
+            frame = json.loads(raw)
+            self.assertFalse(frame["paused"])
+            self.assertEqual(frame["left_anim"], "clock")
+            status, data = _post(f"{base}/api/pause", {"paused": True})
+            self.assertTrue(data["paused"])
+            status, data = _post(f"{base}/api/reload", {})
+            self.assertEqual(status, 200)
+            self.assertTrue(data["ok"])
+            self.assertFalse(data["paused"])
+            status, data = _post(f"{base}/api/pause", {"on": False})
+            self.assertTrue(data["paused"])
+            status, data = _post(f"{base}/api/pause", {})
+            self.assertFalse(data["paused"])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
     def test_legacy_mirror_settings_are_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:
             with patch.dict(os.environ, {"HOME": tmp}):
@@ -818,7 +925,8 @@ class EngineTests(unittest.TestCase):
     def test_web_assets_exist(self):
         html = (WEB_ROOT / "index.html").read_text()
         self.assertIn("LED Matrix", html)
-        self.assertIn("?v=2.9.0", html)
+        self.assertIn("?v=2.9.1", html)
+        self.assertNotIn("?v=2.9.0", html)
         self.assertNotIn("?v=2.4.1", html)
         self.assertNotIn("?v=2.5.0", html)
         self.assertNotIn("?v=2.6.0", html)
@@ -842,11 +950,15 @@ class EngineTests(unittest.TestCase):
         self.assertIn('id="idle-btn"', html)
         self.assertIn('id="reload-btn"', html)
         self.assertIn('id="swap-btn"', html)
-        self.assertIn('id="stop-btn"', html)
+        self.assertIn('id="leds-btn"', html)
+        self.assertIn('id="quit-btn"', html)
+        self.assertIn('id="engine-stopped"', html)
         self.assertIn('id="daemon-pill"', html)
         self.assertIn("Reload", html)
         self.assertIn("Swap L/R", html)
-        self.assertIn("Stop", html)
+        self.assertIn("LEDs Off", html)
+        self.assertIn("Quit", html)
+        self.assertIn("Engine stopped — close this window and relaunch Matrix Deck to start again.", html)
         self.assertIn('id="idle-minutes"', html)
         self.assertNotIn('id="left-mirror"', html)
         self.assertNotIn('id="right-mirror"', html)
@@ -1026,9 +1138,14 @@ class EngineTests(unittest.TestCase):
         self.assertIn("/api/reload", js)
         self.assertIn("/api/swap", js)
         self.assertIn("/api/quit", js)
+        self.assertIn("/api/pause", js)
         self.assertIn('id="reload-btn"', html)
         self.assertIn("function applySwap(", js)
         self.assertIn("function applyHardware(", js)
+        self.assertIn("function applyPaused(", js)
+        self.assertIn("function enterEngineStopped(", js)
+        self.assertIn("window.close()", js)
+        self.assertIn("MAX_TOASTS", js)
         self.assertIn("Closing stale ports and rescanning modules", js)
         self.assertNotIn("window.location.reload()", js)
         self.assertNotIn("/api/mirror", js)
@@ -1049,8 +1166,12 @@ class EngineTests(unittest.TestCase):
         self.assertIn(".idle-btn", css)
         self.assertIn(".reload-btn", css)
         self.assertIn(".swap-btn", css)
+        self.assertIn(".leds-btn", css)
         self.assertIn(".stop-btn", css)
         self.assertIn(".daemon", css)
+        self.assertIn(".engine-stopped", css)
+        self.assertIn("flex-direction: column", css)
+        self.assertIn("gap: 8px", css)
         self.assertNotIn(".mirror-btn", css)
         self.assertIn("opacity 1000ms", css)
         self.assertIn("--card-h", css)

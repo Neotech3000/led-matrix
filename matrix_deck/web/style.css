@@ -44,6 +44,7 @@ button.card-add:focus-visible,
 .type-filter:focus-visible,
 .reload-btn:focus-visible,
 .swap-btn:focus-visible,
+.leds-btn:focus-visible,
 .stop-btn:focus-visible,
 .stop-yes:focus-visible,
 .stop-no:focus-visible,
@@ -237,6 +238,7 @@ body.offline .pill { color: var(--dim); }
 .random-btn,
 .reload-btn,
 .swap-btn,
+.leds-btn,
 .stop-btn,
 .stop-yes,
 .stop-no,
@@ -362,6 +364,7 @@ body.dimmed .bezel { opacity: 0.82; transition: opacity 1000ms ease; }
 }
 .reload-btn,
 .swap-btn,
+.leds-btn,
 .stop-btn,
 .stop-yes,
 .stop-no {
@@ -378,19 +381,23 @@ body.dimmed .bezel { opacity: 0.82; transition: opacity 1000ms ease; }
 }
 .reload-btn:hover,
 .swap-btn:hover,
+.leds-btn:hover,
 .stop-btn:hover { border-color: var(--accent-55); color: var(--ink); }
-.swap-btn.on {
+.swap-btn.on,
+.leds-btn.on {
   border-color: var(--accent-75);
   color: var(--ink);
   background: var(--accent-soft);
 }
 .reload-btn:disabled,
 .swap-btn:disabled,
+.leds-btn:disabled,
 .stop-btn:disabled {
   opacity: 0.55;
   cursor: wait;
 }
 .reload-btn.busy { color: var(--ink); }
+body.paused .bezel { opacity: 0.42; }
 .stop-ctl {
   position: relative;
   display: inline-flex;
@@ -1261,7 +1268,7 @@ kbd {
 }
 body.sheet-open { overflow: hidden; }
 
-/* Toasts: bottom-center, fade only. */
+/* Toasts: bottom-center stack, never overlapping. */
 .toasts {
   position: fixed;
   left: 50%;
@@ -1270,11 +1277,16 @@ body.sheet-open { overflow: hidden; }
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: 8px;
+  width: max-content;
+  max-width: min(520px, 90vw);
   transform: translateX(-50%);
   pointer-events: none;
 }
 .toast {
+  position: relative;
+  flex: 0 0 auto;
   background: var(--panel);
   color: var(--ink);
   border: 1px solid var(--accent-45);
@@ -1288,6 +1300,36 @@ body.sheet-open { overflow: hidden; }
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
   opacity: 0;
   transition: opacity 300ms ease;
+}
+.engine-stopped {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: #000;
+}
+.engine-stopped.hidden { display: none; }
+.engine-stopped-card {
+  max-width: 440px;
+  text-align: center;
+}
+.engine-stopped-card h1 {
+  margin: 0 0 12px;
+  font-size: 1.4rem;
+  font-weight: 650;
+}
+.engine-stopped-card p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+body.engine-stopped .top,
+body.engine-stopped .workspace {
+  pointer-events: none;
+  opacity: 0.16;
 }
 .toast.show { opacity: 1; }
 .toast.error { border-color: color-mix(in srgb, #e8a39a 60%, transparent); }
