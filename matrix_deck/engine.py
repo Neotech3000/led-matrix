@@ -85,7 +85,6 @@ class Deck:
     pin_left: str | None = None
     pin_right: str | None = None
     simulate: bool = False
-    paused: bool = False
     rng: random.Random = field(default_factory=random.Random)
     _due: dict[str, float] = field(default_factory=lambda: {"left": 0.0, "right": 0.0}, repr=False)
     _random_ids: list[str] | None = field(default=None, repr=False)
@@ -101,7 +100,6 @@ class Deck:
     _thread: threading.Thread | None = field(default=None, repr=False)
     _need_reattach: bool = field(default=False, repr=False)
     _next_reattach: float = field(default=0.0, repr=False)
-    _hw_asleep: bool = field(default=False, repr=False)
 
     def start(self) -> None:
         self.load_library()
@@ -172,57 +170,11 @@ class Deck:
         return value
 
     def _push_brightness(self, value: int) -> None:
-        if self.paused:
-            return
         for hw in (self.left_hw, self.right_hw):
             if hw is None:
                 continue
             try:
                 hw.set_brightness(value)
-            except RuntimeError:
-                pass
-
-    def pause_info(self) -> dict:
-        return {"paused": bool(self.paused), "ledsOn": not bool(self.paused)}
-
-    def set_paused(self, paused: bool) -> dict:
-        """Blank the wells without stopping the background engine."""
-        paused = bool(paused)
-        with self._lock:
-            self.paused = paused
-            if not paused:
-                self._last_activity = time.monotonic()
-                self.idle_dimmed = False
-        if paused:
-            self._sleep_outputs()
-        else:
-            self._wake_outputs()
-        return self.pause_info()
-
-    def wake(self) -> None:
-        if self.paused:
-            self.set_paused(False)
-
-    def _sleep_outputs(self) -> None:
-        with self._lock:
-            hardware = [hw for hw in (self.left_hw, self.right_hw) if hw is not None]
-            self._hw_asleep = True
-        for hw in hardware:
-            try:
-                hw.sleep(True)
-            except RuntimeError:
-                pass
-
-    def _wake_outputs(self) -> None:
-        with self._lock:
-            hardware = [hw for hw in (self.left_hw, self.right_hw) if hw is not None]
-            brightness = int(self.brightness if self._pushed_brightness < 0 else self._pushed_brightness)
-            self._hw_asleep = False
-            self._pushed_brightness = -1
-        for hw in hardware:
-            try:
-                hw.sleep(False)
-                hw.set_brightness(brightness)
             except RuntimeError:
                 pass
 
@@ -247,12 +199,9 @@ class Deck:
             self._random_ids = None
             self.active_scene = None
             self._install(side, anim_id)
-        self.wake()
 
     def set_random(self, enabled: bool, pool: list[str] | None = None, group_id: str | None = None) -> None:
         self.touch()
-        if enabled:
-            self.wake()
         with self._lock:
             self.random_mode = bool(enabled)
             if self.random_mode:
@@ -273,8 +222,6 @@ class Deck:
     def set_group_random(self, group_id: str, enabled: bool) -> None:
         group_id = str(group_id or "").strip()
         self.touch()
-        if enabled:
-            self.wake()
         if not enabled:
             with self._lock:
                 if not group_id or self.random_group == group_id:
@@ -389,8 +336,7 @@ class Deck:
                 self._effective = float(value)
                 if value != self._pushed_brightness:
                     self._pushed_brightness = value
-                    if not self.paused:
-                        self._push_brightness(value)
+                    self._push_brightness(value)
 
     # ----- scenes ----------------------------------------------------------
 
@@ -467,7 +413,6 @@ class Deck:
             return None
         if user:
             self.touch()
-            self.wake()
         with self._lock:
             self.random_mode = False
             self.random_group = None
@@ -523,12 +468,11 @@ class Deck:
             left_info = self.left_anim.info()
             right_info = self.right_anim.info()
             score_info = left_info if self.left_id == "flappy" else right_info if self.right_id == "flappy" else {}
-            blank = [0] * (WIDTH * HEIGHT)
             return {
                 "width": WIDTH,
                 "height": HEIGHT,
-                "left": blank if self.paused else list(self._frame("left")),
-                "right": blank if self.paused else list(self._frame("right")),
+                "left": list(self._frame("left")),
+                "right": list(self._frame("right")),
                 "left_anim": self.left_id,
                 "right_anim": self.right_id,
                 "catalogRev": catalog_revision(),
@@ -559,7 +503,6 @@ class Deck:
                 },
                 "swapWells": self.swap_wells,
                 "daemon": True,
-                "paused": self.paused,
             }
 
     def _loop(self) -> None:
@@ -574,22 +517,14 @@ class Deck:
                     self._check_schedules(now)
                 if self.random_mode:
                     self._advance_random(now)
-                paused = self.paused
-                if not paused:
-                    self._update_idle(now, dt)
+                self._update_idle(now, dt)
                 scaled = dt * self.speed
                 self.left_anim.step(scaled, self.left_canvas)
                 self.right_anim.step(scaled, self.right_canvas)
                 left_pixels = self._frame("left")
                 right_pixels = self._frame("right")
             self._maybe_reattach(now)
-            if paused:
-                if not self._hw_asleep:
-                    self._sleep_outputs()
-            else:
-                if self._hw_asleep:
-                    self._wake_outputs()
-                self._push(left_pixels, right_pixels)
+            self._push(left_pixels, right_pixels)
             remaining = interval - (time.monotonic() - now)
             if remaining > 0:
                 self._stop.wait(remaining)
@@ -752,19 +687,12 @@ class Deck:
                 self._pushed_brightness = -1
                 self._need_reattach = False
                 self._next_reattach = time.monotonic() + HARDWARE_REATTACH_SECONDS
-                paused = self.paused
-            if paused:
-                self._sleep_outputs()
             return self.hardware_info()
 
     def reload_hardware(self) -> dict:
-        """Tear down stale serial ports, re-enumerate USB, reconnect, and turn the wells back on."""
+        """Tear down stale serial ports, re-enumerate USB, and reconnect."""
         self.touch()
-        info = self.attach_hardware()
-        if self.paused:
-            self.set_paused(False)
-            info = self.hardware_info()
-        return info
+        return self.attach_hardware()
 
     def toggle_swap(self) -> dict:
         """Flip which physical module is Left and which is Right, and remember it."""
