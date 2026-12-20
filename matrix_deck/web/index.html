@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>LED Matrix</title>
-    <link rel="stylesheet" href="/style.css?v=2.9.0" />
+    <link rel="stylesheet" href="/style.css?v=2.9.1" />
   </head>
   <body>
     <header class="top">
@@ -35,20 +35,23 @@
           <input id="idle-minutes" class="idle-minutes" type="number" min="1" max="240" step="1" value="10" aria-label="Idle minutes before dimming" />
           <span class="idle-minutes-label">min</span>
         </div>
-        <button type="button" class="reload-btn" id="reload-btn" title="Reconnect the LED modules — closes stale USB ports, rescans, and reconnects">
+        <button type="button" class="reload-btn" id="reload-btn" title="Reconnect the LED modules — closes stale USB ports, rescans, reconnects, and turns the wells back on">
           Reload
         </button>
         <button type="button" class="swap-btn" id="swap-btn" title="Swap which module is Left and which is Right" aria-pressed="false">
           Swap L/R
         </button>
-        <div class="stop-ctl" id="stop-ctl">
-          <button type="button" class="stop-btn" id="stop-btn" title="Stop the background engine and turn the wells off. Closing this window leaves them running.">
-            Stop
+        <button type="button" class="leds-btn" id="leds-btn" title="Turn the LED wells off. The background engine stays running so Reload or an animation can turn them back on." aria-pressed="false">
+          LEDs Off
+        </button>
+        <div class="stop-ctl" id="quit-ctl">
+          <button type="button" class="stop-btn" id="quit-btn" title="Quit the background engine and turn the wells off. Closing this window leaves them running.">
+            Quit
           </button>
-          <span class="stop-confirm hidden" id="stop-confirm">
-            Stop the wells?
-            <button type="button" class="stop-yes" id="stop-yes">Yes</button>
-            <button type="button" class="stop-no" id="stop-no">No</button>
+          <span class="stop-confirm hidden" id="quit-confirm">
+            Quit the engine?
+            <button type="button" class="stop-yes" id="quit-yes">Yes</button>
+            <button type="button" class="stop-no" id="quit-no">No</button>
           </span>
         </div>
         <button type="button" class="help-btn" id="help-btn" title="Keyboard shortcuts and how the app works (?)" aria-label="Help and keyboard shortcuts" aria-haspopup="dialog" aria-controls="help-sheet">
@@ -177,7 +180,7 @@
             A card plays on its rail's well; drag it onto either well or use the <strong>L</strong>/<strong>R</strong> badges to send it to the other side. Hover a card for a live thumbnail.
             Heart a card to favorite it. Click a group name to view it, or its <strong>+</strong> to add many cards at once.
             <strong>Save scene</strong> keeps both wells plus brightness and speed for one-click recall, with an optional daily time window.
-            Closing this window leaves the wells running. Use <strong>Stop</strong> when you want them off.
+            Closing this window leaves the wells running. Use <strong>LEDs Off</strong> to blank them, then Reload or pick an animation to turn them back on. Use <strong>Quit</strong> only when you want the background engine stopped.
             Press <strong>?</strong> any time for keyboard shortcuts.
           </p>
           <button type="button" class="hint-dismiss" id="hint-dismiss">Got it</button>
@@ -204,8 +207,15 @@
       </div>
     </div>
 
+    <div class="engine-stopped hidden" id="engine-stopped" role="alertdialog" aria-labelledby="engine-stopped-title" aria-describedby="engine-stopped-copy">
+      <div class="engine-stopped-card">
+        <h1 id="engine-stopped-title">Engine stopped</h1>
+        <p id="engine-stopped-copy">Engine stopped — close this window and relaunch Matrix Deck to start again.</p>
+      </div>
+    </div>
+
     <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
 
-    <script src="/app.js?v=2.9.0"></script>
+    <script src="/app.js?v=2.9.1"></script>
   </body>
 </html>
