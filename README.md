@@ -93,8 +93,10 @@ Stay in the **same clone**. `git pull` is enough; do not install a second copy o
 
 1. `cd` into that `led-matrix` folder.
 2. `git pull` — fetches the latest code into this folder.
-3. **Fully quit** the old LED Matrix window. If you skip this, the old process on port **43173** keeps serving the stale UI — that is the usual reason “I pulled and nothing changed.” A theme-color update also needs a fresh process so the new `/api/theme` route exists.
-4. Open it again (`led-matrix`, `python3 -m matrix_deck --gui`, or `py -m matrix_deck --gui`).
+3. **Stop the background engine**, not just the control window. Closing the window now leaves the Python daemon running on port **43173**, so a pull would keep serving the old UI. Use **Stop** in the window, or:
+   - Linux / macOS: `python3 -m matrix_deck --stop`
+   - Windows: `py -m matrix_deck --stop`
+4. Open it again (`led-matrix`, `python3 -m matrix_deck --gui`, or `py -m matrix_deck --gui`). That reuses a live daemon when the version matches, or starts a new one.
 
 On Linux you do not need to re-run `./install.sh` after a pull unless you deleted the launcher.
 
@@ -133,6 +135,13 @@ That removes the `led-matrix` launcher, the app-menu entry, and the icon. It doe
 - The live preview stays in the **middle**; the catalog is split left/right of it.
 - **Omarchy themes:** on Omarchy/Arch the control chrome (buttons, type chips, group bubbles, hearts, sliders, selection, focus rings) follows the active theme in `~/.config/omarchy/current/theme` or `~/.local/state/omarchy/current/theme`. Colors come from `colors.toml`, or from Alacritty / Kitty / Waybar when that file is missing. Switching themes updates the window live — no restart. **The app background stays black**; theme wallpaper and light theme backgrounds are not painted onto the page. Without Omarchy (Windows, macOS, a plain VM) the UI keeps the original amber accents.
 
+### What's new in 2.9.0
+
+- Closing the control window no longer turns the LED wells off. A background engine keeps driving the matrices on Windows, macOS, and Linux. Reopening the app attaches to that engine instead of failing on port 43173.
+- **Stop** in the window, or `--stop` on the command line, shuts the engine down and turns the wells off. `--status` reports whether it is running.
+- **Reload** now closes stale USB/serial ports, rescans the Framework LED Matrix modules, and reconnects. It no longer just refreshes the browser chrome.
+- The control panel is tighter and clearer: connection errors show on the well pills, Reload reports the real reconnect result, and GPU-heavy effects from before stay off (sprite-cached preview, 1.5× HiDPI cap, hidden-window pause).
+
 ### What's new in 2.8.5
 
 - The live well preview no longer rebuilds a radial glow for every LED on every frame. LED sprites are cached, unchanged frames are skipped, and the preview pauses while the window is hidden or minimized. Hardware wells keep running either way.
@@ -140,7 +149,7 @@ That removes the `led-matrix` launcher, the app-menu entry, and the icon. It doe
 
 ### What's new in 2.8.4
 
-- **Reload** rediscovers the LED modules and refreshes the window — use it if a well goes blank, the app looks stuck, or you unplugged and moved the matrices.
+- **Reload** closes stale USB ports, rescans the LED modules, and reconnects — use it if a well goes blank, the app looks stuck, or you unplugged and moved the matrices.
 - **Swap L/R** flips which physical module is Left and which is Right if detection got it backwards. It sticks in `library.json` so the next launch keeps it. `--swap` on the command line does the same.
 
 ### What's new in 2.8.3
@@ -232,7 +241,7 @@ There are **905** animations. Click a well, then use the keyboard for games and 
 
 The app treats the **first** discovered port as the **right** well and the second as the **left** (that matches Linux ACM / by-path order on a Framework 16). Windows COM numbers and macOS `cu.usbmodem*` names can come up in a different order.
 
-Click **Swap L/R** in the top bar. That flips the two modules and remembers it. **Reload** rediscovers USB if you just moved them. You can still force it from the terminal:
+Click **Swap L/R** in the top bar. That flips the two modules and remembers it. **Reload** closes stale ports and rescans USB if you just moved them. You can still force it from the terminal:
 
 ```bash
 python3 -m matrix_deck --swap
@@ -277,7 +286,18 @@ python3 -m matrix_deck --gui
 ./run --gui
 ```
 
-The GUI binds to `127.0.0.1` so only your user can control the panels. Do not pass `--host 0.0.0.0` on a shared network. Default port is **43173**. If Chrome/Chromium/Edge is missing, the URL is printed and the server keeps running.
+The GUI binds to `127.0.0.1` so only your user can control the panels. Do not pass `--host 0.0.0.0` on a shared network. Default port is **43173**. If Chrome/Chromium/Edge is missing, the URL is printed and the background engine keeps running.
+
+`--gui` starts a detached background engine when none is running, then opens the control window. Closing that window leaves the wells animating. Stop everything with **Stop** in the window or:
+
+```bash
+python3 -m matrix_deck --stop
+python3 -m matrix_deck --status
+# Windows:
+py -m matrix_deck --stop
+```
+
+Linux systemd units that already run `matrix-deck --no-web` stay in the foreground under systemd; that path is unchanged.
 
 ## Development
 

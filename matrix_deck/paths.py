@@ -32,3 +32,26 @@ def log_path() -> Path:
 
 def browser_profile_dir() -> Path:
     return data_dir() / "chromium"
+
+
+def runtime_dir() -> Path:
+    """PID and daemon state. Platform-native, never a Linux-only /run path by default."""
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+        if base:
+            return Path(base) / APP_NAME
+        return Path.home() / "AppData" / "Local" / APP_NAME
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / APP_NAME
+    xdg = os.environ.get("XDG_RUNTIME_DIR")
+    if xdg:
+        return Path(xdg) / APP_NAME
+    return Path.home() / ".local" / "state" / APP_NAME
+
+
+def pid_path() -> Path:
+    return runtime_dir() / "daemon.pid"
+
+
+def state_path() -> Path:
+    return runtime_dir() / "daemon.json"

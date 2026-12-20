@@ -11,11 +11,19 @@ import threading
 import time
 
 from matrix_deck import __version__
+from matrix_deck.daemon import (
+    clear_runtime,
+    ensure_daemon,
+    preview_url,
+    running_health,
+    stop_daemon,
+    write_runtime,
+)
 from matrix_deck.engine import Deck
 from matrix_deck.hardware import assign_left_right, discover_matrices, warn
 from matrix_deck.paths import log_path
 from matrix_deck.server import make_server
-from matrix_deck.window import fetch_health, open_window, request_quit, wait_ready
+from matrix_deck.window import open_window, wait_ready
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -26,6 +34,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--host", default="127.0.0.1", help="Preview server bind address (keep 127.0.0.1 unless you mean to share control on the LAN)")
     p.add_argument("--port", type=int, default=43173, help="Preview server port")
     p.add_argument("--gui", action="store_true", help="Open a desktop window (the installed app)")
+    p.add_argument("--daemon", action="store_true", help="Run the background engine and preview server with no window")
+    p.add_argument("--stop", "--quit", dest="stop", action="store_true", help="Stop the background LED Matrix engine and turn the wells off")
+    p.add_argument("--status", action="store_true", help="Print whether the background engine is running")
     p.add_argument("--no-web", action="store_true", help="Drive hardware only, no browser preview")
     p.add_argument("--simulate", action="store_true", help="Ignore hardware and only run the preview")
     p.add_argument("--left", metavar="PATH", help="Serial path for the left matrix (COM3, /dev/cu.usbmodem*, /dev/ttyACM*)")
@@ -131,29 +142,58 @@ def free_listen_port(port: int) -> None:
             pass
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+def _status_cli(args) -> int:
+    health = running_health(args.host, args.port)
+    if health and health.get("ok"):
+        pid = health.get("pid") or ""
+        print(f"LED Matrix is running on {preview_url(args.host, args.port)} (pid {pid}, version {health.get('version')})")
+        hardware = health.get("hardware") or {}
+        if hardware:
+            print(f"Left:  {hardware.get('left')}")
+            print(f"Right: {hardware.get('right')}")
+        return 0
+    print("LED Matrix is not running.")
+    return 1
 
-    if args.list:
-        return _list_devices()
 
-    if args.gui:
-        _redirect_gui_logs()
-        if args.host == "0.0.0.0":
-            args.host = "127.0.0.1"
-        preview = f"http://127.0.0.1:{args.port}"
-        running = fetch_health(preview)
-        if running and running.get("version") == __version__:
-            open_window(preview)
+def _stop_cli(args) -> int:
+    preview = preview_url(args.host, args.port)
+    health = running_health(args.host, args.port)
+    if not health:
+        from matrix_deck.daemon import pid_alive, read_pid
+
+        pid = read_pid()
+        if not (pid and pid_alive(pid)):
+            print("LED Matrix is not running.")
             return 0
-        if running:
-            warn("an older LED Matrix is still running — restarting it")
-            request_quit(preview)
-            time.sleep(0.35)
-            if fetch_health(preview):
-                free_listen_port(args.port)
-                time.sleep(0.25)
+    stopped = stop_daemon(args.host, args.port, free_port=free_listen_port)
+    if stopped:
+        print("LED Matrix stopped. The wells are off.")
+        return 0
+    warn(f"could not stop the background engine on {preview}")
+    return 1
 
+
+def _gui_cli(args) -> int:
+    _redirect_gui_logs()
+    if args.host == "0.0.0.0":
+        args.host = "127.0.0.1"
+    preview = preview_url(args.host, args.port)
+    result = ensure_daemon(args, __version__, free_port=free_listen_port)
+    if not result.get("ok"):
+        warn(result.get("error") or f"could not start the background engine on port {args.port}")
+        return 1
+    if result.get("attached"):
+        print(f"LED Matrix: attached to the running engine at {preview}")
+    else:
+        print(f"LED Matrix: background engine started at {preview}")
+    wait_ready(preview)
+    open_window(preview)
+    # Closing the control window leaves the daemon driving the wells.
+    return 0
+
+
+def _run_engine(args, *, daemon: bool) -> int:
     deck = Deck(
         fps=args.fps,
         brightness=args.brightness,
@@ -183,20 +223,23 @@ def main(argv: list[str] | None = None) -> int:
     deck.start()
 
     httpd = None
-    preview = f"http://127.0.0.1:{args.port}"
+    preview = preview_url(args.host, args.port)
     if not args.no_web:
         try:
             httpd = make_server(deck, args.host, args.port)
         except OSError:
-            warn(f"port {args.port} is already in use — opening the running app")
-            httpd = None
-        if httpd is not None:
-            threading.Thread(target=httpd.serve_forever, daemon=True, name="led-matrix-http").start()
-            print(f"LED Matrix: {preview}")
-            if deck.left_hw or deck.right_hw:
-                print("Driving both modules.")
-            else:
-                print("No LED matrices found — simulator only until the modules are plugged in.")
+            warn(f"port {args.port} is already in use")
+            deck.stop()
+            return 1
+        threading.Thread(target=httpd.serve_forever, daemon=True, name="led-matrix-http").start()
+        print(f"LED Matrix: {preview}")
+        if deck.left_hw or deck.right_hw:
+            print("Driving both modules.")
+        else:
+            print("No LED matrices found — simulator only until the modules are plugged in.")
+
+    if daemon or not args.no_web:
+        write_runtime(os.getpid(), args.host, args.port, __version__)
 
     stop = False
 
@@ -206,23 +249,18 @@ def main(argv: list[str] | None = None) -> int:
         if httpd is not None:
             httpd.shutdown()
 
+    if httpd is not None:
+        httpd.on_quit = lambda: _handle(None, None)
+
     signal.signal(signal.SIGINT, _handle)
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, _handle)
+    if sys.platform == "win32" and hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, _handle)
 
     try:
-        if args.gui and not args.no_web:
-            wait_ready(preview)
-            outcome = open_window(preview)
-            if outcome == "opened":
-                while not stop:
-                    time.sleep(0.4)
-        elif httpd is not None and not args.gui:
-            while not stop:
-                time.sleep(0.4)
-        else:
-            while not stop:
-                time.sleep(0.4)
+        while not stop:
+            time.sleep(0.4)
     except KeyboardInterrupt:
         pass
     finally:
@@ -230,7 +268,26 @@ def main(argv: list[str] | None = None) -> int:
             httpd.shutdown()
             httpd.server_close()
         deck.stop()
+        if daemon or not args.no_web:
+            clear_runtime(os.getpid())
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+
+    if args.list:
+        return _list_devices()
+    if args.status:
+        return _status_cli(args)
+    if args.stop:
+        return _stop_cli(args)
+    if args.gui:
+        return _gui_cli(args)
+    if args.daemon:
+        _redirect_gui_logs()
+        return _run_engine(args, daemon=True)
+    return _run_engine(args, daemon=False)
 
 
 def _list_devices() -> int:

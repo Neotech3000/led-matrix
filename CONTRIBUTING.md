@@ -11,6 +11,8 @@ git clone https://github.com/<you>/led-matrix.git
 cd led-matrix
 python3 -m unittest discover -s tests -v
 python3 -m matrix_deck --simulate --host 127.0.0.1 --port 43173
+python3 -m matrix_deck --status
+python3 -m matrix_deck --stop
 ```
 
 Then open http://127.0.0.1:43173. `--simulate` skips USB, so you can work on animations without the laptop modules plugged in. Same command works on macOS; on Windows use `py -m matrix_deck --simulate --host 127.0.0.1 --port 43173`.

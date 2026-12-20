@@ -4,11 +4,12 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>LED Matrix</title>
-    <link rel="stylesheet" href="/style.css?v=2.8.5" />
+    <link rel="stylesheet" href="/style.css?v=2.9.0" />
   </head>
   <body>
     <header class="top">
       <div class="status">
+        <span class="pill daemon" id="daemon-pill" title="The background engine keeps driving the wells after this window closes">Background · starting</span>
         <span class="pill" id="left-pill">Left · connecting</span>
         <span class="pill" id="right-pill">Right · connecting</span>
       </div>
@@ -34,12 +35,22 @@
           <input id="idle-minutes" class="idle-minutes" type="number" min="1" max="240" step="1" value="10" aria-label="Idle minutes before dimming" />
           <span class="idle-minutes-label">min</span>
         </div>
-        <button type="button" class="reload-btn" id="reload-btn" title="Rediscover the LED modules and refresh this window">
+        <button type="button" class="reload-btn" id="reload-btn" title="Reconnect the LED modules — closes stale USB ports, rescans, and reconnects">
           Reload
         </button>
         <button type="button" class="swap-btn" id="swap-btn" title="Swap which module is Left and which is Right" aria-pressed="false">
           Swap L/R
         </button>
+        <div class="stop-ctl" id="stop-ctl">
+          <button type="button" class="stop-btn" id="stop-btn" title="Stop the background engine and turn the wells off. Closing this window leaves them running.">
+            Stop
+          </button>
+          <span class="stop-confirm hidden" id="stop-confirm">
+            Stop the wells?
+            <button type="button" class="stop-yes" id="stop-yes">Yes</button>
+            <button type="button" class="stop-no" id="stop-no">No</button>
+          </span>
+        </div>
         <button type="button" class="help-btn" id="help-btn" title="Keyboard shortcuts and how the app works (?)" aria-label="Help and keyboard shortcuts" aria-haspopup="dialog" aria-controls="help-sheet">
           ?
         </button>
@@ -166,6 +177,7 @@
             A card plays on its rail's well; drag it onto either well or use the <strong>L</strong>/<strong>R</strong> badges to send it to the other side. Hover a card for a live thumbnail.
             Heart a card to favorite it. Click a group name to view it, or its <strong>+</strong> to add many cards at once.
             <strong>Save scene</strong> keeps both wells plus brightness and speed for one-click recall, with an optional daily time window.
+            Closing this window leaves the wells running. Use <strong>Stop</strong> when you want them off.
             Press <strong>?</strong> any time for keyboard shortcuts.
           </p>
           <button type="button" class="hint-dismiss" id="hint-dismiss">Got it</button>
@@ -194,6 +206,6 @@
 
     <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
 
-    <script src="/app.js?v=2.8.5"></script>
+    <script src="/app.js?v=2.9.0"></script>
   </body>
 </html>
