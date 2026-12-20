@@ -73,9 +73,8 @@ const GLOBAL_KEYS = [
   ["2", "Send keys to the right well"],
   ["F", "Favorite or unfavorite what the focused well is playing"],
   ["?", "Open or close this sheet"],
-  ["Reload", "Reconnect the LED modules — close stale USB ports, rescan, reconnect, and turn the wells back on"],
+  ["Reload", "Reconnect the LED modules — close stale USB ports, rescan, and reconnect"],
   ["Swap L/R", "Switch which module is Left and which is Right"],
-  ["LEDs Off", "Blank the wells. The engine stays running so Reload or an animation can turn them back on"],
   ["Quit", "Stop the background engine. Close this window and relaunch Matrix Deck to start again"],
   ["Esc", "Close this sheet, leave selection mode, or clear search"],
   ["Tab / Enter", "In search: Tab fills the best match, Enter plays it on the focused well"],
@@ -106,7 +105,6 @@ const speedValue = document.getElementById("speed-value");
 const randomBtn = document.getElementById("random-btn");
 const reloadBtn = document.getElementById("reload-btn");
 const swapBtn = document.getElementById("swap-btn");
-const ledsBtn = document.getElementById("leds-btn");
 const quitBtn = document.getElementById("quit-btn");
 const quitConfirm = document.getElementById("quit-confirm");
 const quitYes = document.getElementById("quit-yes");
@@ -164,7 +162,6 @@ let inputQueue = Promise.resolve();
 let lastLibKey = "";
 let narrow = narrowQuery.matches;
 let offline = false;
-let paused = false;
 let engineStopped = false;
 let lastReturnFocus = null;
 const pendingAnim = { left: null, right: null };
@@ -411,26 +408,10 @@ function applyHardware(hardware) {
 
 function setDaemonPill(running) {
   if (!daemonPill) return;
-  daemonPill.classList.toggle("live", !!running && !paused);
+  daemonPill.classList.toggle("live", !!running);
   daemonPill.classList.toggle("error", !running);
-  daemonPill.classList.toggle("warn", !!running && paused);
   if (!running) daemonPill.textContent = "Background · stopped";
-  else if (paused) daemonPill.textContent = "Background · LEDs off";
   else daemonPill.textContent = "Background · running";
-}
-
-function applyPaused(on) {
-  paused = !!on;
-  document.body.classList.toggle("paused", paused);
-  if (ledsBtn) {
-    ledsBtn.textContent = paused ? "LEDs On" : "LEDs Off";
-    ledsBtn.classList.toggle("on", paused);
-    ledsBtn.setAttribute("aria-pressed", paused ? "true" : "false");
-    ledsBtn.title = paused
-      ? "Turn the LED wells back on"
-      : "Turn the LED wells off. The background engine stays running so Reload or an animation can turn them back on.";
-  }
-  if (!offline && !engineStopped) setDaemonPill(true);
 }
 
 function hardwareToast(hardware) {
@@ -2174,7 +2155,6 @@ async function assign(side, id) {
     });
   }
   await post("/api/animation", { side, id });
-  if (paused) applyPaused(false);
 }
 
 function showMarqueeFields() {
@@ -2362,7 +2342,7 @@ function continueDraw(event) {
 
 function onDocPointerDown(event) {
   if (helpOpen()) return;
-  if (event.target && event.target.closest && event.target.closest(".card, .badge, .heart, .card-add, .group-add, .selection-done, .selection-bar, .filing-banner, input, textarea, button, label, .meter, .random-btn, .reload-btn, .swap-btn, .leds-btn, .search-wrap, .search-fill, .type-filter, .type-filters, .stage-tools, .groups, .group-bubble, .group-new, .group-random, .group-delete, .group-composer, .group-select, .scenes, .scene-chip, .scene-composer, .idle-ctl, .module-tools, .first-run, .toasts, .sheet-scrim, .engine-stopped")) {
+  if (event.target && event.target.closest && event.target.closest(".card, .badge, .heart, .card-add, .group-add, .selection-done, .selection-bar, .filing-banner, input, textarea, button, label, .meter, .random-btn, .reload-btn, .swap-btn, .search-wrap, .search-fill, .type-filter, .type-filters, .stage-tools, .groups, .group-bubble, .group-new, .group-random, .group-delete, .group-composer, .group-select, .scenes, .scene-chip, .scene-composer, .idle-ctl, .module-tools, .first-run, .toasts, .sheet-scrim, .engine-stopped")) {
     return;
   }
   if (typeof event.button === "number" && event.button === 1) return;
@@ -2447,9 +2427,7 @@ function disableStaleControls() {
 function enterEngineStopped() {
   engineStopped = true;
   offline = true;
-  paused = true;
   document.body.classList.add("engine-stopped", "offline");
-  document.body.classList.remove("paused");
   setDaemonPill(false);
   if (leftPill) {
     leftPill.textContent = "Left · offline";
@@ -2511,7 +2489,6 @@ async function tick() {
     if (leftHud.textContent !== leftHudText) leftHud.textContent = leftHudText;
     if (rightHud.textContent !== rightHudText) rightHud.textContent = rightHudText;
     applyHardware(data.hardware);
-    applyPaused(!!data.paused);
     setDaemonPill(!offline);
     if (document.activeElement !== brightnessEl) brightnessEl.value = data.brightness;
     if (document.activeElement !== speedEl && typeof data.speed === "number") {
@@ -2586,7 +2563,7 @@ function renderHelp() {
 
   rows.push('<section class="help-section"><h3>How it works</h3>');
   rows.push(
-    "<p>The library is split across the two rails — first half on the left, second half on the right — so each column is half as long. A card plays on the well its rail belongs to; drag it onto either well or use the <strong>L</strong>/<strong>R</strong> badges to send it to the other side. Heart a card to favorite it. Click a group name to view it, or its <strong>+</strong> to add many cards at once. <strong>Save scene</strong> keeps both wells plus brightness and speed, with an optional daily window. <strong>Idle dim</strong> fades both wells after a quiet spell and any input brings them back. <strong>Reload</strong> closes stale USB ports, rescans the LED modules, reconnects, and turns the wells back on if they were off. Closing this window leaves the wells running. <strong>LEDs Off</strong> blanks the wells and leaves the engine running. <strong>Quit</strong> shuts the background engine down — close this window and relaunch Matrix Deck to start again. <strong>Swap L/R</strong> flips which physical module is Left if detection got it backwards — it sticks. Double-click a slider to reset it.</p>"
+    "<p>The library is split across the two rails — first half on the left, second half on the right — so each column is half as long. A card plays on the well its rail belongs to; drag it onto either well or use the <strong>L</strong>/<strong>R</strong> badges to send it to the other side. Heart a card to favorite it. Click a group name to view it, or its <strong>+</strong> to add many cards at once. <strong>Save scene</strong> keeps both wells plus brightness and speed, with an optional daily window. <strong>Idle dim</strong> fades both wells after a quiet spell and any input brings them back. <strong>Reload</strong> closes stale USB ports, rescans the LED modules, and reconnects. Closing this window leaves the wells running. <strong>Quit</strong> shuts the background engine down — close this window and relaunch Matrix Deck to start again. <strong>Swap L/R</strong> flips which physical module is Left if detection got it backwards — it sticks. Double-click a slider to reset it.</p>"
   );
   rows.push("</section>");
 
@@ -2793,26 +2770,12 @@ if (reloadBtn) {
     reloadBtn.textContent = "Reload";
     if (data && data.ok) {
       applyHardware(data.hardware);
-      applyPaused(!!data.paused);
       hardwareToast(data.hardware);
       lastLibKey = "";
       loadCatalog("");
       loadLibrary();
     } else {
       toast("Could not reconnect the LED modules", { kind: "error", duration: 2800 });
-    }
-  });
-}
-
-if (ledsBtn) {
-  ledsBtn.addEventListener("click", async () => {
-    if (engineStopped) return;
-    ledsBtn.disabled = true;
-    const data = await postJson("/api/pause", { paused: !paused });
-    ledsBtn.disabled = false;
-    if (data && data.ok) {
-      applyPaused(!!data.paused);
-      toast(data.paused ? "LEDs off. Reload or pick an animation to turn them back on." : "LEDs on");
     }
   });
 }
