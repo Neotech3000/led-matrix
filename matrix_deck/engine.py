@@ -17,7 +17,7 @@ from matrix_deck.library import load as load_library_file
 from matrix_deck.library import new_group_id, new_scene_id, normalize, normalize_scene
 from matrix_deck.library import save as save_library_file
 
-SKIP_RANDOM = frozenset({"sketch", "sand"})
+SKIP_RANDOM = frozenset({"sketch", "sand", "video-gif", "video-span"})
 WIDTH = 9
 HEIGHT = 34
 
@@ -102,6 +102,9 @@ class Deck:
     _next_reattach: float = field(default=0.0, repr=False)
 
     def start(self) -> None:
+        from matrix_deck.video import reset_runtime
+
+        reset_runtime()
         self.load_library()
         if self._thread and self._thread.is_alive():
             return
@@ -184,6 +187,8 @@ class Deck:
         anim = create_animation(anim_id)
         if hasattr(anim, "set_text"):
             anim.set_text(self.text[side if side == "right" else "left"])
+        if hasattr(anim, "side"):
+            anim.side = "right" if side == "right" else "left"
         if side == "right":
             self.right_id = anim.id
             self.right_anim = anim
@@ -198,7 +203,33 @@ class Deck:
             self.random_group = None
             self._random_ids = None
             self.active_scene = None
-            self._install(side, anim_id)
+            self._assign_animation(side, anim_id)
+
+    def _assign_animation(self, side: str, anim_id: str) -> None:
+        """Install an animation, keeping Video / GIF together in sync on both wells."""
+        from matrix_deck.clips import load_player, save_player
+        from matrix_deck.video import runtime
+
+        side = "right" if side == "right" else "left"
+        other = "left" if side == "right" else "right"
+        anim_id = str(anim_id or "").strip()
+        if anim_id == "video-span":
+            player = load_player()
+            player["layout"] = "together"
+            save_player(player)
+            runtime().set_player(player)
+            self._install("left", "video-span")
+            self._install("right", "video-span")
+            return
+        other_id = self.left_id if other == "left" else self.right_id
+        if other_id == "video-span":
+            self._install(other, "video-gif")
+        self._install(side, anim_id)
+        if anim_id == "video-gif" or other_id == "video-span":
+            player = load_player()
+            player["layout"] = "separate"
+            save_player(player)
+            runtime().set_player(player)
 
     def set_random(self, enabled: bool, pool: list[str] | None = None, group_id: str | None = None) -> None:
         self.touch()
@@ -254,7 +285,7 @@ class Deck:
             cls = table.get(anim_id)
             if cls is None:
                 continue
-            if getattr(cls, "kind", "loop") == "sketch":
+            if getattr(cls, "kind", "loop") in {"sketch", "video"}:
                 continue
             chosen.append(anim_id)
         pool = [anim_id for anim_id in chosen if anim_id not in avoid]
@@ -267,7 +298,7 @@ class Deck:
             self._due[side] = now + self.rng.uniform(10.0, 30.0)
             return
         pick = self.rng.choice(pool)
-        self._install(side, pick)
+        self._assign_animation(side, pick)
         self._due[side] = now + self.rng.uniform(10.0, 30.0)
 
     def _advance_random(self, now: float) -> None:
@@ -417,8 +448,9 @@ class Deck:
             self.random_mode = False
             self.random_group = None
             self._random_ids = None
-            self._install("left", scene["left"])
-            self._install("right", scene["right"])
+            self._assign_animation("left", scene["left"])
+            if scene["left"] != "video-span":
+                self._assign_animation("right", scene["right"])
             self.speed = max(0.25, min(2.5, float(scene["speed"])))
             self.brightness = max(0, min(255, int(scene["brightness"])))
             if not self.idle_dimmed:
@@ -445,8 +477,9 @@ class Deck:
         self.random_mode = False
         self.random_group = None
         self._random_ids = None
-        self._install("left", match["left"])
-        self._install("right", match["right"])
+        self._assign_animation("left", match["left"])
+        if match["left"] != "video-span":
+            self._assign_animation("right", match["right"])
         self.speed = max(0.25, min(2.5, float(match["speed"])))
         self.brightness = max(0, min(255, int(match["brightness"])))
         self.active_scene = match["id"]
@@ -503,7 +536,21 @@ class Deck:
                 },
                 "swapWells": self.swap_wells,
                 "daemon": True,
+                "video": self.video_player(),
             }
+
+    def video_player(self) -> dict:
+        from matrix_deck.video import runtime
+
+        return dict(runtime().player)
+
+    def video_info(self) -> dict:
+        from matrix_deck.clips import list_clips
+        from matrix_deck.video import runtime
+
+        data = list_clips()
+        data["player"] = dict(runtime().player)
+        return data
 
     def _loop(self) -> None:
         last = time.monotonic()
@@ -519,8 +566,13 @@ class Deck:
                     self._advance_random(now)
                 self._update_idle(now, dt)
                 scaled = dt * self.speed
-                self.left_anim.step(scaled, self.left_canvas)
-                self.right_anim.step(scaled, self.right_canvas)
+                if self.left_id == "video-span" and self.right_id == "video-span":
+                    from matrix_deck.video import step_span
+
+                    step_span(self.left_canvas, self.right_canvas, scaled)
+                else:
+                    self.left_anim.step(scaled, self.left_canvas)
+                    self.right_anim.step(scaled, self.right_canvas)
                 left_pixels = self._frame("left")
                 right_pixels = self._frame("right")
             self._maybe_reattach(now)
@@ -825,3 +877,58 @@ class Deck:
                     self._random_ids = list(ids)
                 break
         return self.persist_library()
+
+    # ----- video / gif -------------------------------------------------------
+
+    def clips_data(self) -> dict:
+        return self.video_info()
+
+    def add_clip_bytes(self, filename: str, payload: bytes) -> dict:
+        from matrix_deck.clips import add_clip
+        from matrix_deck.video import runtime
+
+        self.touch()
+        record = add_clip(filename, payload)
+        runtime().invalidate()
+        data = self.video_info()
+        data["clip"] = record
+        return data
+
+    def delete_clip_id(self, clip_id: str) -> dict:
+        from matrix_deck.clips import delete_clip
+        from matrix_deck.video import runtime
+
+        self.touch()
+        data = delete_clip(clip_id)
+        runtime().invalidate()
+        return data
+
+    def update_video(self, payload: dict) -> dict:
+        from matrix_deck.clips import update_player
+        from matrix_deck.video import runtime
+
+        self.touch()
+        payload = payload if isinstance(payload, dict) else {}
+        player = update_player(payload)
+        runtime().set_player(player)
+        layout = player.get("layout")
+        with self._lock:
+            if layout == "together" and (
+                self.left_id in {"video-gif", "video-span"} or self.right_id in {"video-gif", "video-span"}
+            ):
+                self._assign_animation("left", "video-span")
+            elif layout == "separate" and (self.left_id == "video-span" or self.right_id == "video-span"):
+                self._install("left", "video-gif")
+                self._install("right", "video-gif")
+        runtime().invalidate()
+        return self.video_info()
+
+    def control_video(self, payload: dict) -> dict:
+        from matrix_deck.video import runtime
+
+        self.touch()
+        payload = payload if isinstance(payload, dict) else {}
+        slot = str(payload.get("slot") or "")
+        action = str(payload.get("action") or "toggle")
+        runtime().control(slot, action)
+        return self.video_info()

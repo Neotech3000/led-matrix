@@ -127,12 +127,21 @@ class DeckHandler(SimpleHTTPRequestHandler):
         if path == "/api/idle":
             self._json(200, {"ok": True, "idle": self.deck.idle_info()})
             return
+        if path == "/api/clips":
+            self._json(200, {"ok": True, **self.deck.clips_data()})
+            return
+        if path == "/api/video":
+            self._json(200, {"ok": True, **self.deck.clips_data()})
+            return
         super().do_GET()
 
     def do_POST(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]
         length = int(self.headers.get("Content-Length", "0") or 0)
         raw = self.rfile.read(length) if length else b""
+        if path == "/api/clips":
+            self._upload_clip(raw)
+            return
         payload: dict = {}
         if raw:
             try:
@@ -329,11 +338,46 @@ class DeckHandler(SimpleHTTPRequestHandler):
                 return
             self._json(200, {"ok": True, "idle": info})
             return
+        if path == "/api/clips/delete":
+            clip_id = str(payload.get("id", "")).strip()
+            if not clip_id:
+                self._json(400, {"ok": False, "error": "id required"})
+                return
+            self._json(200, {"ok": True, **self.deck.delete_clip_id(clip_id)})
+            return
+        if path == "/api/video":
+            try:
+                data = self.deck.update_video(payload)
+            except Exception as exc:
+                self._json(400, {"ok": False, "error": str(exc)})
+                return
+            self._json(200, {"ok": True, **data})
+            return
+        if path == "/api/video/control":
+            self._json(200, {"ok": True, **self.deck.control_video(payload)})
+            return
         if path == "/api/quit":
             threading.Thread(target=self._quit, daemon=True).start()
             self._json(200, {"ok": True})
             return
         self._json(404, {"ok": False, "error": "not found"})
+
+    def _upload_clip(self, raw: bytes) -> None:
+        from matrix_deck.media import MediaError
+
+        filename, payload = _clip_upload(self.headers, raw)
+        if not payload:
+            self._json(400, {"ok": False, "error": "file required"})
+            return
+        try:
+            data = self.deck.add_clip_bytes(filename, payload)
+        except MediaError as exc:
+            self._json(400, {"ok": False, "error": str(exc)})
+            return
+        except Exception as exc:
+            self._json(400, {"ok": False, "error": f"Could not save that clip ({exc})."})
+            return
+        self._json(200, {"ok": True, **data})
 
     def _json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload).encode("utf-8")
@@ -356,6 +400,44 @@ class DeckHandler(SimpleHTTPRequestHandler):
             if callable(callback):
                 callback()
             httpd.shutdown()
+
+
+def _clip_upload(headers, raw: bytes) -> tuple[str, bytes]:
+    """Accept multipart form uploads or a raw body with X-Filename."""
+    filename = str(headers.get("X-Filename") or "clip.gif")
+    ctype = str(headers.get("Content-Type") or "")
+    if "multipart/form-data" not in ctype:
+        return filename, raw
+    boundary = ""
+    for part in ctype.split(";"):
+        item = part.strip()
+        if item.lower().startswith("boundary="):
+            boundary = item.split("=", 1)[1].strip().strip('"')
+    if not boundary:
+        return filename, raw
+    marker = b"--" + boundary.encode("utf-8")
+    for chunk in raw.split(marker):
+        if b"Content-Disposition" not in chunk:
+            continue
+        head, _, body = chunk.partition(b"\r\n\r\n")
+        if not body:
+            continue
+        if body.endswith(b"\r\n"):
+            body = body[:-2]
+        if body.endswith(b"--"):
+            body = body[:-2]
+        disp = head.decode("utf-8", "replace")
+        name = filename
+        for line in disp.replace("\r", "").split("\n"):
+            if "content-disposition" not in line.lower():
+                continue
+            for token in line.split(";"):
+                token = token.strip()
+                if token.lower().startswith("filename="):
+                    name = token.split("=", 1)[1].strip().strip('"') or name
+        if name:
+            return name, body
+    return filename, b""
 
 
 def make_server(deck: Deck, host: str, port: int) -> ThreadingHTTPServer:

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>LED Matrix</title>
-    <link rel="stylesheet" href="/style.css?v=2.9.2" />
+    <link rel="stylesheet" href="/style.css?v=2.10.0" />
   </head>
   <body>
     <header class="top">
@@ -153,6 +153,57 @@
             <button type="button" class="type-filter" data-kind="linux" id="type-linux" aria-pressed="false">Linux</button>
             <button type="button" class="type-filter" data-kind="arch" id="type-arch" aria-pressed="false">Arch</button>
             <button type="button" class="type-filter" data-kind="mac" id="type-mac" aria-pressed="false">Mac</button>
+            <button type="button" class="type-filter" data-kind="video" id="type-video" aria-pressed="false">Video</button>
+          </div>
+        </div>
+
+        <div class="video-panel hidden" id="video-panel" aria-label="Video and GIF player">
+          <div class="video-panel-head">
+            <strong>Video / GIF</strong>
+            <span class="video-hint" id="video-ffmpeg-hint"></span>
+          </div>
+          <div class="video-drop" id="video-drop">
+            Drop a GIF or video here, or
+            <label class="video-file-label">
+              choose a file
+              <input id="video-file" type="file" accept=".gif,.mp4,.webm,.mov,.m4v,.avi,.mkv,image/gif,video/*" />
+            </label>
+          </div>
+          <div class="video-clips" id="video-clips"></div>
+          <div class="video-row">
+            <span class="video-label">Layout</span>
+            <button type="button" class="video-chip" id="video-layout-separate" data-layout="separate">Separate</button>
+            <button type="button" class="video-chip" id="video-layout-together" data-layout="together">Together</button>
+          </div>
+          <div class="video-row" id="video-slot-row">
+            <span class="video-label">Clip for</span>
+            <button type="button" class="video-chip on" id="video-slot-left" data-slot="left">Left</button>
+            <button type="button" class="video-chip" id="video-slot-right" data-slot="right">Right</button>
+          </div>
+          <div class="video-row">
+            <span class="video-label">Fit</span>
+            <button type="button" class="video-chip" data-fit="contain">Contain</button>
+            <button type="button" class="video-chip" data-fit="cover">Cover</button>
+            <button type="button" class="video-chip" data-fit="stretch">Stretch</button>
+          </div>
+          <div class="video-row">
+            <span class="video-label">Rotate</span>
+            <button type="button" class="video-chip" data-rotate="0">0°</button>
+            <button type="button" class="video-chip" data-rotate="90">90°</button>
+            <button type="button" class="video-chip" data-rotate="180">180°</button>
+            <button type="button" class="video-chip" data-rotate="270">270°</button>
+          </div>
+          <div class="video-row">
+            <label class="video-slider">Contrast <input id="video-contrast" type="range" min="20" max="300" value="100" /></label>
+            <label class="video-slider">Bright <input id="video-brightness" type="range" min="-80" max="80" value="0" /></label>
+            <label class="video-slider">Speed <input id="video-speed" type="range" min="25" max="250" value="100" /></label>
+          </div>
+          <div class="video-row">
+            <button type="button" class="video-chip" id="video-dither" aria-pressed="true">Dither</button>
+            <button type="button" class="video-chip" id="video-threshold" aria-pressed="false">Threshold</button>
+            <button type="button" class="video-chip" id="video-invert" aria-pressed="false">Invert</button>
+            <button type="button" class="video-chip" id="video-play">Pause</button>
+            <button type="button" class="video-chip" id="video-restart">Restart</button>
           </div>
         </div>
 
@@ -213,6 +264,6 @@
 
     <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
 
-    <script src="/app.js?v=2.9.2"></script>
+    <script src="/app.js?v=2.10.0"></script>
   </body>
 </html>
