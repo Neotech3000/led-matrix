@@ -513,6 +513,11 @@ function hudText(side, data) {
   if (id === "marquee") {
     return "Type in the box under this well. Words enter at the top and loop down forever.";
   }
+  if (id === "video-gif" || id === "video-span") {
+    const paused = info.paused ? "Paused" : "Playing";
+    const layout = id === "video-span" ? "Together · 18×34" : "Separate · this well";
+    return `${paused} · ${layout} · Space pause · R restart · drop a GIF or video below.`;
+  }
   if (id === "ecg") {
     return "A scrolling EKG trace — P wave, QRS spike, T wave. No heart icon.";
   }
@@ -648,6 +653,7 @@ function kindLabel(kind) {
   if (kind === "linux") return "Linux";
   if (kind === "arch") return "Arch";
   if (kind === "mac") return "Mac";
+  if (kind === "video") return "Video";
   return "Loop";
 }
 
@@ -2146,7 +2152,8 @@ async function assign(side, id) {
   lastLibKey = "";
   maybeRenderLibrary();
   showMarqueeFields();
-  toast(`${animName(id)} → ${sideLabel(side)}`);
+  showVideoPanel();
+  toast(id === "video-span" ? "Video / GIF together → both wells" : `${animName(id)} → ${sideLabel(side)}`);
   if (id === "marquee") {
     const input = side === "right" ? rightText : leftText;
     queueMicrotask(() => {
@@ -2342,7 +2349,7 @@ function continueDraw(event) {
 
 function onDocPointerDown(event) {
   if (helpOpen()) return;
-  if (event.target && event.target.closest && event.target.closest(".card, .badge, .heart, .card-add, .group-add, .selection-done, .selection-bar, .filing-banner, input, textarea, button, label, .meter, .random-btn, .reload-btn, .swap-btn, .search-wrap, .search-fill, .type-filter, .type-filters, .stage-tools, .groups, .group-bubble, .group-new, .group-random, .group-delete, .group-composer, .group-select, .scenes, .scene-chip, .scene-composer, .idle-ctl, .module-tools, .first-run, .toasts, .sheet-scrim, .engine-stopped")) {
+  if (event.target && event.target.closest && event.target.closest(".card, .badge, .heart, .card-add, .group-add, .selection-done, .selection-bar, .filing-banner, input, textarea, button, label, .meter, .random-btn, .reload-btn, .swap-btn, .search-wrap, .search-fill, .type-filter, .type-filters, .stage-tools, .groups, .group-bubble, .group-new, .group-random, .group-delete, .group-composer, .group-select, .scenes, .scene-chip, .scene-composer, .idle-ctl, .module-tools, .first-run, .toasts, .sheet-scrim, .engine-stopped, .video-panel")) {
     return;
   }
   if (typeof event.button === "number" && event.button === 1) return;
@@ -2511,6 +2518,8 @@ async function tick() {
     applySwap(!!data.swapWells);
     const texts = data.text || {};
     showMarqueeFields();
+    showVideoPanel();
+    applyVideoState(data.video);
     for (const [side, input] of [
       ["left", leftText],
       ["right", rightText],
@@ -2921,6 +2930,7 @@ function setKindFilter(kind) {
   lastLibKey = "";
   updateSearchChrome();
   maybeRenderLibrary();
+  showVideoPanel();
 }
 
 if (typeFilters) {
@@ -2970,10 +2980,267 @@ const newSceneBtn = document.getElementById("new-scene");
 if (newSceneBtn) newSceneBtn.addEventListener("click", beginNewScene);
 loadCatalog("");
 loadLibrary();
+bindVideoPanel();
 refreshTheme(true);
 setInterval(() => {
   if (!document.hidden) refreshTheme(false);
 }, 3000);
+
+const VIDEO_IDS = new Set(["video-gif", "video-span"]);
+let videoClips = [];
+let videoHiddenSamples = [];
+let videoPlayer = null;
+let videoFfmpeg = true;
+let videoSlot = "left";
+let videoClipsKey = "";
+
+function videoActive() {
+  return VIDEO_IDS.has(currentAnim("left")) || VIDEO_IDS.has(currentAnim("right"));
+}
+
+function currentVideoSlot() {
+  if (currentAnim("left") === "video-span" || currentAnim("right") === "video-span") return "together";
+  return videoSlot === "right" ? "right" : "left";
+}
+
+function showVideoPanel() {
+  const panel = document.getElementById("video-panel");
+  if (!panel) return;
+  const on = videoActive() || kindFilter === "video";
+  const wasHidden = panel.classList.contains("hidden");
+  panel.classList.toggle("hidden", !on);
+  if (on && (wasHidden || !videoClips.length)) refreshVideoClips();
+}
+
+function applyVideoState(player) {
+  if (!player) return;
+  videoPlayer = player;
+  paintVideoPanel();
+}
+
+async function refreshVideoClips() {
+  try {
+    const res = await fetch("/api/clips", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    videoClips = Array.isArray(data.clips) ? data.clips : [];
+    videoHiddenSamples = Array.isArray(data.hiddenSamples) ? data.hiddenSamples : [];
+    videoFfmpeg = data.ffmpeg !== false;
+    if (data.player) videoPlayer = data.player;
+    const hint = document.getElementById("video-ffmpeg-hint");
+    if (hint) {
+      hint.textContent = videoFfmpeg ? "" : (data.ffmpegHint || "Video files need ffmpeg. GIFs still work.");
+    }
+    paintVideoPanel();
+  } catch {
+    /* offline tick already reports this */
+  }
+}
+
+function paintVideoPanel() {
+  const panel = document.getElementById("video-panel");
+  if (!panel || panel.classList.contains("hidden") || !videoPlayer) return;
+  const layout = videoPlayer.layout === "together" || currentVideoSlot() === "together" ? "together" : "separate";
+  const slotName = layout === "together" ? "together" : currentVideoSlot();
+  const slot = videoPlayer[slotName] || {};
+  panel.querySelectorAll("[data-layout]").forEach((btn) => {
+    btn.classList.toggle("on", btn.dataset.layout === layout);
+  });
+  const slotRow = document.getElementById("video-slot-row");
+  if (slotRow) slotRow.classList.toggle("hidden", layout === "together");
+  panel.querySelectorAll("[data-slot]").forEach((btn) => {
+    btn.classList.toggle("on", btn.dataset.slot === slotName);
+  });
+  panel.querySelectorAll("[data-fit]").forEach((btn) => {
+    btn.classList.toggle("on", btn.dataset.fit === (slot.fit || "contain"));
+  });
+  panel.querySelectorAll("[data-rotate]").forEach((btn) => {
+    btn.classList.toggle("on", Number(btn.dataset.rotate) === Number(slot.rotate ?? 90));
+  });
+  const contrast = document.getElementById("video-contrast");
+  const brightness = document.getElementById("video-brightness");
+  const speed = document.getElementById("video-speed");
+  if (contrast && document.activeElement !== contrast) contrast.value = Math.round((slot.contrast || 1) * 100);
+  if (brightness && document.activeElement !== brightness) brightness.value = slot.brightness || 0;
+  if (speed && document.activeElement !== speed) speed.value = Math.round((slot.speed || 1) * 100);
+  const dither = document.getElementById("video-dither");
+  const threshold = document.getElementById("video-threshold");
+  const invert = document.getElementById("video-invert");
+  const play = document.getElementById("video-play");
+  if (dither) {
+    dither.classList.toggle("on", !!slot.dither);
+    dither.setAttribute("aria-pressed", slot.dither ? "true" : "false");
+  }
+  if (threshold) {
+    threshold.classList.toggle("on", !!slot.threshold);
+    threshold.setAttribute("aria-pressed", slot.threshold ? "true" : "false");
+  }
+  if (invert) {
+    invert.classList.toggle("on", !!slot.invert);
+    invert.setAttribute("aria-pressed", slot.invert ? "true" : "false");
+  }
+  if (play) play.textContent = slot.paused ? "Play" : "Pause";
+  const list = document.getElementById("video-clips");
+  if (!list) return;
+  const restore = document.getElementById("video-restore");
+  if (restore) restore.classList.toggle("hidden", !videoHiddenSamples.length);
+  const key = `${videoClips.map((clip) => `${clip.id}:${clip.sample ? 1 : 0}`).join(",")}|${videoHiddenSamples.join(",")}|${slot.clipId || ""}|${slotName}`;
+  if (key === videoClipsKey) return;
+  videoClipsKey = key;
+  list.replaceChildren();
+  if (!videoClips.length) {
+    const empty = document.createElement("span");
+    empty.className = "video-hint";
+    empty.textContent = videoHiddenSamples.length ? "Samples are hidden." : "No clips yet.";
+    list.appendChild(empty);
+    return;
+  }
+  for (const clip of videoClips) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "video-clip" + (clip.id === slot.clipId ? " on" : "");
+    const name = document.createElement("span");
+    name.textContent = clip.name;
+    chip.appendChild(name);
+    if (clip.sample) {
+      const badge = document.createElement("span");
+      badge.className = "sample-badge";
+      badge.textContent = "Sample";
+      chip.appendChild(badge);
+    }
+    chip.addEventListener("click", () => selectClip(clip));
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "video-clip-delete";
+    del.setAttribute("aria-label", clip.sample ? `Hide ${clip.name}` : `Remove ${clip.name}`);
+    del.textContent = "×";
+    del.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      await post("/api/clips/delete", { id: clip.id });
+      videoClipsKey = "";
+      await refreshVideoClips();
+    });
+    chip.appendChild(del);
+    list.appendChild(chip);
+  }
+}
+
+async function selectClip(clip) {
+  const side = focus === "right" ? "right" : "left";
+  if (clip.span) {
+    if (currentAnim("left") !== "video-span" || currentAnim("right") !== "video-span") {
+      await post("/api/animation", { side, id: "video-span" });
+    }
+    await sendVideo({ slot: "together", clipId: clip.id });
+    return;
+  }
+  if (currentAnim(side) !== "video-gif") {
+    await post("/api/animation", { side, id: "video-gif" });
+  }
+  await sendVideo({ slot: side, clipId: clip.id });
+}
+
+async function sendVideo(payload) {
+  const data = await postJson("/api/video", payload);
+  if (data && data.player) {
+    videoPlayer = data.player;
+    if (Array.isArray(data.clips)) videoClips = data.clips;
+    videoClipsKey = "";
+    paintVideoPanel();
+  }
+}
+
+async function uploadVideoFile(file) {
+  if (!file) return;
+  const body = new FormData();
+  body.append("file", file, file.name);
+  try {
+    const res = await fetch("/api/clips", { method: "POST", body });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) {
+      toast(data.error || "Couldn't add that clip");
+      return;
+    }
+    videoClips = Array.isArray(data.clips) ? data.clips : videoClips;
+    videoPlayer = data.player || videoPlayer;
+    const clipId = data.clip && data.clip.id;
+    if (clipId) await sendVideo({ slot: currentVideoSlot(), clipId });
+    videoClipsKey = "";
+    paintVideoPanel();
+    toast(`${file.name} added`);
+  } catch {
+    toast("Couldn't add that clip");
+  }
+}
+
+function bindVideoPanel() {
+  const panel = document.getElementById("video-panel");
+  if (!panel) return;
+  const fileInput = document.getElementById("video-file");
+  const drop = document.getElementById("video-drop");
+  const restore = document.getElementById("video-restore");
+  if (restore) {
+    restore.addEventListener("click", async () => {
+      await post("/api/clips/restore", {});
+      videoClipsKey = "";
+      await refreshVideoClips();
+    });
+  }
+  if (fileInput) {
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files && fileInput.files[0];
+      uploadVideoFile(file);
+      fileInput.value = "";
+    });
+  }
+  if (drop) {
+    drop.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      drop.classList.add("drop-hover");
+    });
+    drop.addEventListener("dragleave", () => drop.classList.remove("drop-hover"));
+    drop.addEventListener("drop", (event) => {
+      event.preventDefault();
+      drop.classList.remove("drop-hover");
+      const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+      uploadVideoFile(file);
+    });
+  }
+  panel.addEventListener("click", (event) => {
+    const btn = event.target && event.target.closest && event.target.closest("button");
+    if (!btn || !panel.contains(btn)) return;
+    if (btn.dataset.layout) {
+      sendVideo({ layout: btn.dataset.layout });
+      return;
+    }
+    if (btn.dataset.slot) {
+      videoSlot = btn.dataset.slot;
+      paintVideoPanel();
+      return;
+    }
+    const slot = currentVideoSlot();
+    if (btn.dataset.fit) sendVideo({ slot, fit: btn.dataset.fit });
+    if (btn.dataset.rotate) sendVideo({ slot, rotate: Number(btn.dataset.rotate) });
+    if (btn.id === "video-dither") sendVideo({ slot, dither: !(videoPlayer && videoPlayer[slot] && videoPlayer[slot].dither) });
+    if (btn.id === "video-threshold") sendVideo({ slot, threshold: !(videoPlayer && videoPlayer[slot] && videoPlayer[slot].threshold) });
+    if (btn.id === "video-invert") sendVideo({ slot, invert: !(videoPlayer && videoPlayer[slot] && videoPlayer[slot].invert) });
+    if (btn.id === "video-play") post("/api/video/control", { slot, action: "toggle" }).then(() => refreshVideoClips());
+    if (btn.id === "video-restart") post("/api/video/control", { slot, action: "restart" }).then(() => refreshVideoClips());
+  });
+  const sendSliders = () => {
+    const slot = currentVideoSlot();
+    sendVideo({
+      slot,
+      contrast: Number(document.getElementById("video-contrast").value) / 100,
+      brightness: Number(document.getElementById("video-brightness").value),
+      speed: Number(document.getElementById("video-speed").value) / 100,
+    });
+  };
+  for (const id of ["video-contrast", "video-brightness", "video-speed"]) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("change", sendSliders);
+  }
+}
 
 function previewHidden() {
   return document.hidden || document.visibilityState === "hidden";

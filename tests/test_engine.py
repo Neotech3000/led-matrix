@@ -51,7 +51,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(len(snap["right"]), 9 * 34)
         self.assertNotIn("catalog", snap)
         self.assertEqual(snap["catalogRev"], catalog_revision())
-        self.assertTrue(snap["catalogRev"].startswith("905-"))
+        self.assertTrue(snap["catalogRev"].startswith("907-"))
         self.assertEqual(snap["left_anim"], "flappy")
         self.assertEqual(snap["right_anim"], "fishtank")
         self.assertEqual(snap["speed"], 1.0)
@@ -80,12 +80,12 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(status, 200)
             data = json.loads(raw)
             self.assertEqual(data["rev"], frame["catalogRev"])
-            self.assertEqual(len(data["animations"]), 905)
+            self.assertEqual(len(data["animations"]), 907)
             self.assertGreater(len(raw), 40 * 1024)
             status, raw = _get(f"{base}/api/health")
             health = json.loads(raw)
             self.assertEqual(health["version"], __version__)
-            self.assertEqual(health["animations"], 905)
+            self.assertEqual(health["animations"], 907)
             self.assertEqual(health["catalogRev"], frame["catalogRev"])
         finally:
             httpd.shutdown()
@@ -697,7 +697,7 @@ class EngineTests(unittest.TestCase):
         ids = [item["id"] for item in items]
         self.assertEqual(len(ids), len(catalog_meta()))
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(ids), 905)
+        self.assertEqual(len(ids), 907)
         for removed in (
             "lightning",
             "static",
@@ -753,6 +753,8 @@ class EngineTests(unittest.TestCase):
             "om-mac",
             "sound-bar",
             "eq",
+            "video-gif",
+            "video-span",
         ):
             self.assertIn(required, ids)
         kinds = {item["id"]: item["kind"] for item in items}
@@ -780,6 +782,8 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(kinds["om-linux"], "linux")
         self.assertEqual(kinds["om-arch"], "arch")
         self.assertEqual(kinds["om-mac"], "mac")
+        self.assertEqual(kinds["video-gif"], "video")
+        self.assertEqual(kinds["video-span"], "video")
         self.assertTrue(next(item for item in items if item["id"] == "sk-ink-brush")["drag"])
         counts = {}
         for item in items:
@@ -799,13 +803,14 @@ class EngineTests(unittest.TestCase):
             "linux",
             "arch",
             "mac",
+            "video",
         )
         self.assertEqual(set(counts), set(expected))
         for kind in expected:
             if kind == "omarchy":
                 self.assertGreaterEqual(counts[kind], 20, kind)
                 self.assertLessEqual(counts[kind], 50, kind)
-            elif kind in ("windows", "linux", "arch", "mac"):
+            elif kind in ("windows", "linux", "arch", "mac", "video"):
                 self.assertGreaterEqual(counts[kind], 1, kind)
                 self.assertLessEqual(counts[kind], 10, kind)
             else:
@@ -844,7 +849,8 @@ class EngineTests(unittest.TestCase):
     def test_web_assets_exist(self):
         html = (WEB_ROOT / "index.html").read_text()
         self.assertIn("LED Matrix", html)
-        self.assertIn("?v=2.9.2", html)
+        self.assertIn("?v=2.10.0", html)
+        self.assertNotIn("?v=2.9.2", html)
         self.assertNotIn("?v=2.9.1", html)
         self.assertNotIn("?v=2.9.0", html)
         self.assertNotIn("?v=2.4.1", html)
@@ -931,6 +937,9 @@ class EngineTests(unittest.TestCase):
         self.assertIn(">Linux<", html)
         self.assertIn(">Arch<", html)
         self.assertIn(">Mac<", html)
+        self.assertIn(">Video<", html)
+        self.assertIn('data-kind="video"', html)
+        self.assertIn('id="video-panel"', html)
         self.assertIn(">All<", html)
         self.assertNotIn("(Favorites)", html)
         self.assertNotIn("(Game)", html)
@@ -1078,6 +1087,9 @@ class EngineTests(unittest.TestCase):
         self.assertIn('kind === "linux"', js)
         self.assertIn('kind === "arch"', js)
         self.assertIn('kind === "mac"', js)
+        self.assertIn('kind === "video"', js)
+        self.assertIn("/api/clips", js)
+        self.assertIn("/api/video", js)
         self.assertIn("function applyIdle(", js)
         self.assertNotIn("function applyMirror(", js)
         self.assertIn("Dimmed · any input wakes", js)

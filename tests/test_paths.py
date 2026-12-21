@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from matrix_deck.library import data_dir, library_path
-from matrix_deck.paths import browser_profile_dir, log_path, pid_path, runtime_dir, state_path
+from matrix_deck.paths import browser_profile_dir, clips_dir, log_path, pid_path, runtime_dir, state_path
 from matrix_deck.window import profile_dir
 
 
@@ -14,6 +14,7 @@ class PathTests(unittest.TestCase):
             with patch.object(Path, "home", return_value=Path("/home/enoch")):
                 self.assertEqual(data_dir(), Path("/home/enoch/.local/share/led-matrix"))
                 self.assertEqual(library_path(), Path("/home/enoch/.local/share/led-matrix/library.json"))
+                self.assertEqual(clips_dir(), Path("/home/enoch/.local/share/led-matrix/clips"))
                 self.assertEqual(log_path(), Path("/home/enoch/.local/state/led-matrix.log"))
                 with patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/1000"}, clear=False):
                     self.assertEqual(runtime_dir(), Path("/run/user/1000/led-matrix"))
@@ -36,6 +37,10 @@ class PathTests(unittest.TestCase):
                     library_path(),
                     Path("/Users/enoch/Library/Application Support/led-matrix/library.json"),
                 )
+                self.assertEqual(
+                    clips_dir(),
+                    Path("/Users/enoch/Library/Application Support/led-matrix/clips"),
+                )
                 self.assertEqual(log_path(), Path("/Users/enoch/Library/Logs/led-matrix.log"))
                 self.assertEqual(
                     runtime_dir(),
@@ -57,6 +62,10 @@ class PathTests(unittest.TestCase):
                 self.assertEqual(
                     library_path(),
                     Path(r"C:\Users\enoch\AppData\Roaming") / "led-matrix" / "library.json",
+                )
+                self.assertEqual(
+                    clips_dir(),
+                    Path(r"C:\Users\enoch\AppData\Roaming") / "led-matrix" / "clips",
                 )
                 self.assertEqual(
                     log_path(),

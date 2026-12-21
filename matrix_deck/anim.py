@@ -11,7 +11,7 @@ class Animation:
     id = ""
     name = ""
     description = ""
-    kind = "loop"  # loop | game | sketch | utility | weather | music | puzzle | status | ambient | omarchy | windows | linux | arch | mac
+    kind = "loop"  # loop | game | sketch | utility | weather | music | puzzle | status | ambient | omarchy | windows | linux | arch | mac | video
     drag = False
 
     def step(self, dt: float, canvas: Canvas) -> None:
@@ -71,6 +71,8 @@ def animation_order() -> list[str]:
     from matrix_deck.weather import animation_ids as weather_ids
 
     core = [
+        "video-gif",
+        "video-span",
         "flappy",
         "fishtank",
         "clock",
@@ -203,10 +205,13 @@ def factories() -> dict[str, type[Animation]]:
         status,
         utility,
         utility_pack,
+        video,
         weather,
     )
 
     table: dict[str, type[Animation]] = {
+        "video-gif": video.VideoPlayer,
+        "video-span": video.VideoSpan,
         "flappy": FlappyAnim,
         "fishtank": FishAnim,
         "clock": extra.Clock,
