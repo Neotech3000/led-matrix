@@ -2930,6 +2930,7 @@ function setKindFilter(kind) {
   lastLibKey = "";
   updateSearchChrome();
   maybeRenderLibrary();
+  showVideoPanel();
 }
 
 if (typeFilters) {
@@ -2987,6 +2988,7 @@ setInterval(() => {
 
 const VIDEO_IDS = new Set(["video-gif", "video-span"]);
 let videoClips = [];
+let videoHiddenSamples = [];
 let videoPlayer = null;
 let videoFfmpeg = true;
 let videoSlot = "left";
@@ -3004,9 +3006,10 @@ function currentVideoSlot() {
 function showVideoPanel() {
   const panel = document.getElementById("video-panel");
   if (!panel) return;
-  const on = videoActive();
+  const on = videoActive() || kindFilter === "video";
+  const wasHidden = panel.classList.contains("hidden");
   panel.classList.toggle("hidden", !on);
-  if (on && !videoClips.length) refreshVideoClips();
+  if (on && (wasHidden || !videoClips.length)) refreshVideoClips();
 }
 
 function applyVideoState(player) {
@@ -3021,6 +3024,7 @@ async function refreshVideoClips() {
     if (!res.ok) return;
     const data = await res.json();
     videoClips = Array.isArray(data.clips) ? data.clips : [];
+    videoHiddenSamples = Array.isArray(data.hiddenSamples) ? data.hiddenSamples : [];
     videoFfmpeg = data.ffmpeg !== false;
     if (data.player) videoPlayer = data.player;
     const hint = document.getElementById("video-ffmpeg-hint");
@@ -3078,14 +3082,16 @@ function paintVideoPanel() {
   if (play) play.textContent = slot.paused ? "Play" : "Pause";
   const list = document.getElementById("video-clips");
   if (!list) return;
-  const key = `${videoClips.map((clip) => clip.id).join(",")}|${slot.clipId || ""}|${slotName}`;
+  const restore = document.getElementById("video-restore");
+  if (restore) restore.classList.toggle("hidden", !videoHiddenSamples.length);
+  const key = `${videoClips.map((clip) => `${clip.id}:${clip.sample ? 1 : 0}`).join(",")}|${videoHiddenSamples.join(",")}|${slot.clipId || ""}|${slotName}`;
   if (key === videoClipsKey) return;
   videoClipsKey = key;
   list.replaceChildren();
   if (!videoClips.length) {
     const empty = document.createElement("span");
     empty.className = "video-hint";
-    empty.textContent = "No clips yet.";
+    empty.textContent = videoHiddenSamples.length ? "Samples are hidden." : "No clips yet.";
     list.appendChild(empty);
     return;
   }
@@ -3093,12 +3099,20 @@ function paintVideoPanel() {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "video-clip" + (clip.id === slot.clipId ? " on" : "");
-    chip.textContent = clip.name;
-    chip.addEventListener("click", () => sendVideo({ slot: slotName, clipId: clip.id }));
+    const name = document.createElement("span");
+    name.textContent = clip.name;
+    chip.appendChild(name);
+    if (clip.sample) {
+      const badge = document.createElement("span");
+      badge.className = "sample-badge";
+      badge.textContent = "Sample";
+      chip.appendChild(badge);
+    }
+    chip.addEventListener("click", () => selectClip(clip));
     const del = document.createElement("button");
     del.type = "button";
     del.className = "video-clip-delete";
-    del.setAttribute("aria-label", `Remove ${clip.name}`);
+    del.setAttribute("aria-label", clip.sample ? `Hide ${clip.name}` : `Remove ${clip.name}`);
     del.textContent = "×";
     del.addEventListener("click", async (event) => {
       event.stopPropagation();
@@ -3109,6 +3123,21 @@ function paintVideoPanel() {
     chip.appendChild(del);
     list.appendChild(chip);
   }
+}
+
+async function selectClip(clip) {
+  const side = focus === "right" ? "right" : "left";
+  if (clip.span) {
+    if (currentAnim("left") !== "video-span" || currentAnim("right") !== "video-span") {
+      await post("/api/animation", { side, id: "video-span" });
+    }
+    await sendVideo({ slot: "together", clipId: clip.id });
+    return;
+  }
+  if (currentAnim(side) !== "video-gif") {
+    await post("/api/animation", { side, id: "video-gif" });
+  }
+  await sendVideo({ slot: side, clipId: clip.id });
 }
 
 async function sendVideo(payload) {
@@ -3149,6 +3178,14 @@ function bindVideoPanel() {
   if (!panel) return;
   const fileInput = document.getElementById("video-file");
   const drop = document.getElementById("video-drop");
+  const restore = document.getElementById("video-restore");
+  if (restore) {
+    restore.addEventListener("click", async () => {
+      await post("/api/clips/restore", {});
+      videoClipsKey = "";
+      await refreshVideoClips();
+    });
+  }
   if (fileInput) {
     fileInput.addEventListener("change", () => {
       const file = fileInput.files && fileInput.files[0];

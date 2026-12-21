@@ -22,6 +22,7 @@ from matrix_deck.media import (
     save_playclip,
 )
 from matrix_deck.paths import clips_dir
+from matrix_deck.samples import LEFT_ID, RIGHT_ID, TOGETHER_ID, by_id, public_samples, sample_path
 
 MAX_UPLOAD = 180 * 1024 * 1024
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._ -]+")
@@ -103,11 +104,32 @@ def normalize_player(raw) -> dict:
     return data
 
 
-def load_index() -> list[dict]:
+def _read_store() -> dict:
     try:
         raw = json.loads(index_path().read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return {"clips": [], "hiddenSamples": []}
+    if isinstance(raw, list):
+        return {"clips": raw, "hiddenSamples": []}
+    if not isinstance(raw, dict):
+        return {"clips": [], "hiddenSamples": []}
+    return raw
+
+
+def hidden_samples() -> list[str]:
+    raw = _read_store().get("hiddenSamples") or []
+    if not isinstance(raw, list):
         return []
+    hidden = []
+    for item in raw:
+        clip_id = str(item or "").strip()
+        if clip_id and by_id(clip_id) and clip_id not in hidden:
+            hidden.append(clip_id)
+    return hidden
+
+
+def load_index() -> list[dict]:
+    raw = _read_store()
     items = raw.get("clips") if isinstance(raw, dict) else raw
     if not isinstance(items, list):
         return []
@@ -130,9 +152,12 @@ def load_index() -> list[dict]:
     return cleaned
 
 
-def save_index(items: list[dict]) -> None:
+def save_index(items: list[dict], hidden: list[str] | None = None) -> None:
     clips_dir().mkdir(parents=True, exist_ok=True)
-    _atomic_write(index_path(), json.dumps({"clips": items}, indent=2) + "\n")
+    if hidden is None:
+        hidden = hidden_samples()
+    payload = {"clips": items, "hiddenSamples": list(hidden)}
+    _atomic_write(index_path(), json.dumps(payload, indent=2) + "\n")
 
 
 def load_player() -> dict:
@@ -151,8 +176,11 @@ def save_player(data: dict) -> dict:
 
 
 def list_clips() -> dict:
+    hidden = hidden_samples()
+    samples = public_samples(set(hidden))
     return {
-        "clips": load_index(),
+        "clips": samples + load_index(),
+        "hiddenSamples": hidden,
         "ffmpeg": bool(ffmpeg_path()),
         "ffmpegHint": "" if ffmpeg_path() else FFMPEG_HINT,
         "player": load_player(),
@@ -201,28 +229,76 @@ def add_clip(filename: str, payload: bytes) -> dict:
 
 def delete_clip(clip_id: str) -> dict:
     clip_id = str(clip_id or "").strip()
-    items = [item for item in load_index() if item["id"] != clip_id]
-    save_index(items)
-    folder = clip_dir(clip_id)
-    if folder.is_dir() and folder.parent == clips_dir():
-        _rmtree(folder)
+    if by_id(clip_id):
+        hidden = hidden_samples()
+        if clip_id not in hidden:
+            hidden.append(clip_id)
+        save_index(load_index(), hidden)
+    else:
+        items = [item for item in load_index() if item["id"] != clip_id]
+        save_index(items)
+        folder = clip_dir(clip_id)
+        if folder.is_dir() and folder.parent == clips_dir():
+            _rmtree(folder)
     player = load_player()
     changed = False
     for key in ("left", "right", "together"):
         if player[key]["clipId"] == clip_id:
             player[key]["clipId"] = ""
+            span = key == "together"
+            preferred = TOGETHER_ID if span else LEFT_ID if key == "left" else RIGHT_ID
+            prime_slot(player[key], preferred, span)
             changed = True
     if changed:
         save_player(player)
     return list_clips()
 
 
+def restore_samples() -> dict:
+    save_index(load_index(), [])
+    return list_clips()
+
+
 def source_path(clip_id: str) -> Path | None:
+    bundled = sample_path(clip_id)
+    if bundled is not None and clip_id not in hidden_samples():
+        return bundled
     for item in load_index():
         if item["id"] == clip_id:
             path = clip_dir(clip_id) / item["filename"]
             return path if path.is_file() else None
     return None
+
+
+def prime_slot(slot: dict, preferred: str, span: bool) -> bool:
+    """Fill an empty slot with a built-in sample. Leaves a chosen clip alone."""
+    current = str(slot.get("clipId") or "")
+    if current and source_path(current) is not None:
+        return False
+    hidden = set(hidden_samples())
+    choices = [item for item in public_samples(hidden) if bool(item["span"]) == span]
+    sample = next((item for item in choices if item["id"] == preferred), None)
+    if sample is None and choices:
+        sample = choices[0]
+    if sample is None:
+        return False
+    slot["clipId"] = sample["id"]
+    slot["fit"] = sample["fit"]
+    slot["rotate"] = sample["rotate"]
+    slot["dither"] = False
+    return True
+
+
+def prime_player(player: dict, mode: str, side: str | None = None) -> bool:
+    changed = False
+    if mode == "together":
+        changed = prime_slot(player["together"], TOGETHER_ID, True) or changed
+    else:
+        if side in (None, "left"):
+            changed = prime_slot(player["left"], LEFT_ID, False) or changed
+        if side in (None, "right"):
+            changed = prime_slot(player["right"], RIGHT_ID, False) or changed
+    return changed
 
 
 def playclip_for(clip_id: str, width: int, height: int, slot: dict):
@@ -245,7 +321,8 @@ def playclip_for(clip_id: str, width: int, height: int, slot: dict):
         threshold=slot["threshold"],
         dither=slot["dither"],
     )
-    cache = clip_dir(clip_id) / f"{key}.lmc"
+    cache_home = clips_dir() / "cache" / clip_id if by_id(clip_id) else clip_dir(clip_id)
+    cache = cache_home / f"{key}.lmc"
     cached = load_playclip(cache)
     if cached is not None and cached.width == width and cached.height == height:
         return cached
@@ -276,9 +353,7 @@ def update_player(payload: dict) -> dict:
         current["layout"] = payload.get("layout")
     for key in ("left", "right", "together"):
         if key in payload and isinstance(payload[key], dict):
-            merged = dict(current[key])
-            merged.update(payload[key])
-            current[key] = merged
+            current[key] = _merge_slot(current[key], payload[key])
     # Flat fields apply to the named slot or to both separate wells.
     slot_name = str(payload.get("slot") or "").strip()
     flat = {k: payload[k] for k in DEFAULT_SLOT if k in payload}
@@ -289,10 +364,23 @@ def update_player(payload: dict) -> dict:
         if slot_name in ("left", "right", "together"):
             targets = [slot_name]
         for key in targets:
-            merged = dict(current[key])
-            merged.update(flat)
-            current[key] = merged
+            current[key] = _merge_slot(current[key], flat)
     return save_player(current)
+
+
+def _merge_slot(current: dict, patch: dict) -> dict:
+    merged = dict(current)
+    merged.update(patch)
+    new_id = str(merged.get("clipId") or "")
+    sample = by_id(new_id)
+    if sample and new_id != str(current.get("clipId") or ""):
+        if "fit" not in patch:
+            merged["fit"] = sample["fit"]
+        if "rotate" not in patch:
+            merged["rotate"] = sample["rotate"]
+        if "dither" not in patch:
+            merged["dither"] = False
+    return _clean_slot(merged)
 
 
 def _display_name(filename: str) -> str:

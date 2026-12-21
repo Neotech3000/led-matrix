@@ -133,6 +133,76 @@ class FitRotateTests(unittest.TestCase):
         self.assertTrue(all(value == 200 for value in right))
 
 
+class SampleClipTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = patch.dict(os.environ, {"HOME": self.tmp.name, "APPDATA": self.tmp.name, "LOCALAPPDATA": self.tmp.name})
+        self.home.start()
+        reset_runtime()
+
+    def tearDown(self):
+        self.home.stop()
+        self.tmp.cleanup()
+        reset_runtime()
+
+    def test_samples_are_tiny_original_gifs(self):
+        from matrix_deck.samples import CATALOG, ROOT, public_samples
+
+        self.assertGreaterEqual(len(CATALOG), 4)
+        self.assertLessEqual(len(CATALOG), 6)
+        for item in public_samples():
+            path = ROOT / item["filename"]
+            self.assertTrue(path.is_file(), item["id"])
+            self.assertLess(path.stat().st_size, 50 * 1024, item["id"])
+            self.assertTrue(item["sample"])
+            frames = decode_gif(path.read_bytes())
+            self.assertGreaterEqual(len(frames), 2, item["id"])
+
+    def test_samples_show_up_without_an_upload(self):
+        from matrix_deck.clips import list_clips
+
+        listed = list_clips()
+        ids = [item["id"] for item in listed["clips"]]
+        self.assertIn("sample-waterfall", ids)
+        self.assertIn("sample-silhouette", ids)
+        self.assertTrue(all(item["sample"] for item in listed["clips"]))
+
+    def test_hiding_a_sample_is_restorable(self):
+        from matrix_deck.clips import delete_clip, list_clips, restore_samples
+        from matrix_deck.samples import ROOT
+
+        delete_clip("sample-waterfall")
+        ids = [item["id"] for item in list_clips()["clips"]]
+        self.assertNotIn("sample-waterfall", ids)
+        self.assertTrue((ROOT / "waterfall.gif").is_file())
+        restore_samples()
+        ids = [item["id"] for item in list_clips()["clips"]]
+        self.assertIn("sample-waterfall", ids)
+
+    def test_clicking_video_cards_auto_plays_a_sample(self):
+        from matrix_deck.video import runtime
+
+        deck = Deck()
+        deck.set_animation("left", "video-gif")
+        player = runtime().player
+        self.assertEqual(player["left"]["clipId"], "sample-waterfall")
+        self.assertEqual(player["left"]["rotate"], 0)
+        self.assertFalse(player["left"]["dither"])
+        deck.left_anim.step(0.05, deck.left_canvas)
+        self.assertGreater(max(deck.left_canvas.pixels), 0)
+        deck.set_animation("right", "video-gif")
+        self.assertEqual(runtime().player["right"]["clipId"], "sample-rocket")
+        deck.set_animation("left", "video-span")
+        together = runtime().player["together"]
+        self.assertEqual(deck.left_id, "video-span")
+        self.assertEqual(deck.right_id, "video-span")
+        self.assertEqual(together["clipId"], "sample-silhouette")
+        self.assertEqual(together["rotate"], 90)
+        step_span(deck.left_canvas, deck.right_canvas, 0.05)
+        self.assertGreater(max(deck.left_canvas.pixels), 0)
+        self.assertGreater(max(deck.right_canvas.pixels), 0)
+
+
 class ClipStoreTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -152,10 +222,11 @@ class ClipStoreTests(unittest.TestCase):
         record = add_clip("bounce.gif", sample_gif())
         self.assertTrue(record["id"].startswith("c-"))
         listed = list_clips()
-        self.assertEqual(len(listed["clips"]), 1)
+        uploaded = [item for item in listed["clips"] if not item.get("sample")]
+        self.assertEqual(len(uploaded), 1)
         self.assertTrue((clips_dir() / record["id"]).is_dir())
         delete_clip(record["id"])
-        self.assertEqual(list_clips()["clips"], [])
+        self.assertEqual([item for item in list_clips()["clips"] if not item.get("sample")], [])
         self.assertFalse((clips_dir() / record["id"]).exists())
 
     def test_downscale_cache_is_matrix_sized(self):
@@ -272,7 +343,7 @@ class VideoApiTests(unittest.TestCase):
         clip_id = data["clip"]["id"]
         status, raw = _get(f"{self.base}/api/clips")
         listed = json.loads(raw)
-        self.assertEqual(listed["clips"][0]["id"], clip_id)
+        self.assertIn(clip_id, [item["id"] for item in listed["clips"]])
         status, data = _post(f"{self.base}/api/animation", {"side": "left", "id": "video-gif"})
         self.assertEqual(status, 200)
         status, data = _post(
@@ -290,7 +361,8 @@ class VideoApiTests(unittest.TestCase):
         self.assertEqual(frame["right_anim"], "video-span")
         status, data = _post(f"{self.base}/api/clips/delete", {"id": clip_id})
         self.assertEqual(status, 200)
-        self.assertEqual(data["clips"], [])
+        self.assertNotIn(clip_id, [item["id"] for item in data["clips"]])
+        self.assertTrue(any(item.get("sample") for item in data["clips"]))
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required for video decode tests")

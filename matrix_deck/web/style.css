@@ -661,6 +661,15 @@ canvas {
   border-color: var(--accent-75);
   background: var(--accent-soft);
 }
+.sample-badge {
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 5px;
+  font-size: 0.62rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
 .video-clip-delete {
   appearance: none;
   border: 0;

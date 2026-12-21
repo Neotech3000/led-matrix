@@ -36,5 +36,13 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["matrix_deck"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"matrix_deck/samples/waterfall.gif" = "matrix_deck/samples/waterfall.gif"
+"matrix_deck/samples/rocket.gif" = "matrix_deck/samples/rocket.gif"
+"matrix_deck/samples/equalizer.gif" = "matrix_deck/samples/equalizer.gif"
+"matrix_deck/samples/runner.gif" = "matrix_deck/samples/runner.gif"
+"matrix_deck/samples/silhouette.gif" = "matrix_deck/samples/silhouette.gif"
+"matrix_deck/samples/orbit.gif" = "matrix_deck/samples/orbit.gif"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

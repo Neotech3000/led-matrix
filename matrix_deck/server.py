@@ -338,6 +338,9 @@ class DeckHandler(SimpleHTTPRequestHandler):
                 return
             self._json(200, {"ok": True, "idle": info})
             return
+        if path == "/api/clips/restore":
+            self._json(200, {"ok": True, **self.deck.restore_clips()})
+            return
         if path == "/api/clips/delete":
             clip_id = str(payload.get("id", "")).strip()
             if not clip_id:

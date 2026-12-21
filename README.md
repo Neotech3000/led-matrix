@@ -132,7 +132,7 @@ That removes the `led-matrix` launcher, the app-menu entry, and the icon. It doe
   - Linux: `~/.local/share/led-matrix/library.json`
   - macOS: `~/Library/Application Support/led-matrix/library.json`
   - Windows: `%APPDATA%\led-matrix\library.json`
-- **Video / GIF:** open the **Video** chip, play **Video / GIF** on one well or **Video / GIF together** across both. Drop a `.gif` (or `.mp4` / `.webm` / `.mov` if `ffmpeg` is installed) onto the player panel, then pick Separate or Together, Contain / Cover / Stretch, and 0° / 90° / 180° / 270°. Landscape clips like Bad Apple usually want **90°**. Clips and downscaled frames live next to `library.json` in a `clips` folder. GIFs work with stock Python; video files need `ffmpeg` on your PATH.
+- **Video / GIF:** open the **Video** chip. Six built-in samples are already there — tall loops (Waterfall, Rocket, Equalizer, Runner) for one well, and wide loops (Silhouette, Orbit) that rotate 90° across both wells. Click **Video / GIF** or **Video / GIF together** and a sample starts immediately. Drop your own `.gif` (or `.mp4` / `.webm` / `.mov` if `ffmpeg` is installed) onto the player panel. Hiding a sample does not delete it; **Restore samples** brings it back. Your clips and downscaled frames live next to `library.json` in a `clips` folder. GIFs work with stock Python; video files need `ffmpeg` on your PATH.
 - **Random** shuffles both wells through the catalog. Each loop stays up for 10–30 seconds. Click a card to stop. Sketch, falling sand, and every other draw mode stay out of the shuffle; utilities can appear (Timer starts at 60 seconds).
 - The live preview stays in the **middle**; the catalog is split left/right of it.
 - **Reload** closes stale USB ports, rescans the LED modules, and reconnects.
@@ -141,7 +141,7 @@ That removes the `led-matrix` launcher, the app-menu entry, and the icon. It doe
 
 ### What's new in 2.10.0
 
-- New **Video** type: play a GIF or video on one well (**Separate**) or span both wells as one 18×34 canvas (**Together**). Upload clips from the player panel, fit/rotate/dither them for the tall LED modules, and keep playback running in the background engine after the window closes. GIFs decode in-process; MP4/WebM/MOV need optional `ffmpeg`.
+- New **Video** type: play a GIF or video on one well (**Separate**) or span both wells as one 18×34 canvas (**Together**). Six original sample GIFs are built in, so the Video chip plays something immediately. Upload your own clips from the player panel. GIFs decode in-process; MP4/WebM/MOV need optional `ffmpeg`.
 
 ### What's new in 2.9.2
 

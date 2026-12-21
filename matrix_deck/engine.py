@@ -207,7 +207,7 @@ class Deck:
 
     def _assign_animation(self, side: str, anim_id: str) -> None:
         """Install an animation, keeping Video / GIF together in sync on both wells."""
-        from matrix_deck.clips import load_player, save_player
+        from matrix_deck.clips import load_player, prime_player, save_player
         from matrix_deck.video import runtime
 
         side = "right" if side == "right" else "left"
@@ -216,6 +216,7 @@ class Deck:
         if anim_id == "video-span":
             player = load_player()
             player["layout"] = "together"
+            prime_player(player, "together")
             save_player(player)
             runtime().set_player(player)
             self._install("left", "video-span")
@@ -228,6 +229,10 @@ class Deck:
         if anim_id == "video-gif" or other_id == "video-span":
             player = load_player()
             player["layout"] = "separate"
+            if self.left_id == "video-gif":
+                prime_player(player, "separate", "left")
+            if self.right_id == "video-gif":
+                prime_player(player, "separate", "right")
             save_player(player)
             runtime().set_player(player)
 
@@ -892,6 +897,15 @@ class Deck:
         runtime().invalidate()
         data = self.video_info()
         data["clip"] = record
+        return data
+
+    def restore_clips(self) -> dict:
+        from matrix_deck.clips import restore_samples
+        from matrix_deck.video import runtime
+
+        self.touch()
+        data = restore_samples()
+        runtime().invalidate()
         return data
 
     def delete_clip_id(self, clip_id: str) -> dict:
