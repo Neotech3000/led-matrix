@@ -11,8 +11,8 @@ The palette source of truth is ``colors.toml``. Older themes only ship
 derives ``colors.toml`` from Alacritty when it is missing. This module reads the
 same files, in that order.
 
-The page background stays the graphite chassis. Theme wallpaper and theme
-``background`` are never applied to ``--bg``.
+The page background stays black. Theme wallpaper and theme ``background`` are
+never applied to ``--bg``.
 """
 
 from __future__ import annotations
@@ -24,12 +24,12 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-# Fallback matches the graphite instrument UI: chassis window, copper accent.
+# Fallback matches today's dark UI: black window, amber chrome.
 FALLBACK_NAME = "fallback"
-FALLBACK_ACCENT = "#c56a3a"
-FALLBACK_INK = "#e8e4dc"
-FALLBACK_MUTED = "#8f918c"
-FALLBACK_SURFACE = "#24272a"
+FALLBACK_ACCENT = "#ff744f"
+FALLBACK_INK = "#f4f1ea"
+FALLBACK_MUTED = "#9a958b"
+FALLBACK_SURFACE = "#17191e"
 
 _HEX_RE = re.compile(r"#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b")
 _RGB_TRIPLE_RE = re.compile(

@@ -157,7 +157,6 @@ let groupsStatus = "loading";
 let randomGroup = null;
 let lastGroupUiKey = "";
 let focus = "left";
-let wellTarget = "left";
 let drawing = null;
 let inputQueue = Promise.resolve();
 let lastLibKey = "";
@@ -207,8 +206,8 @@ function applyTheme(data) {
   if (typeof colors.success === "string" && colors.success) {
     root.style.setProperty("--success", colors.success);
   }
-  // Theme wallpaper never paints the page. --bg stays the graphite chassis.
-  root.style.setProperty("--bg", "#1b1d1f");
+  // Theme wallpaper / background never paints the page. --bg stays black.
+  root.style.setProperty("--bg", "#000");
   if (data.source) root.dataset.themeSource = data.source;
   if (data.name) root.dataset.themeName = data.name;
   if (data.rev) themeRev = data.rev;
@@ -261,7 +260,7 @@ function ledLevel(value) {
 }
 
 function buildLedAtlas(led, dpr) {
-  const glowR = led * 1.7;
+  const glowR = led * 3.2;
   const cssSize = glowR * 2;
   const px = Math.max(2, Math.ceil(cssSize * dpr));
   const sheet = document.createElement("canvas");
@@ -275,16 +274,16 @@ function buildLedAtlas(led, dpr) {
     const cx = cssSize / 2;
     const cy = cssSize / 2;
     const glow = sctx.createRadialGradient(cx, cy, 0, cx, cy, glowR);
-    glow.addColorStop(0, `rgba(243, 239, 228, ${0.12 + v * 0.42})`);
-    glow.addColorStop(0.55, `rgba(220, 214, 196, ${v * 0.12})`);
-    glow.addColorStop(1, "rgba(243, 239, 228, 0)");
+    glow.addColorStop(0, `rgba(255, 244, 208, ${0.18 + v * 0.55})`);
+    glow.addColorStop(0.45, `rgba(255, 186, 92, ${v * 0.22})`);
+    glow.addColorStop(1, "rgba(255, 116, 79, 0)");
     sctx.fillStyle = glow;
     sctx.beginPath();
     sctx.arc(cx, cy, glowR, 0, Math.PI * 2);
     sctx.fill();
     sctx.beginPath();
     sctx.arc(cx, cy, led, 0, Math.PI * 2);
-    sctx.fillStyle = `rgba(248, 246, 238, ${0.28 + v * 0.72})`;
+    sctx.fillStyle = `rgba(255, 248, 230, ${0.25 + v * 0.75})`;
     sctx.fill();
   }
   return { key: `${led.toFixed(3)}|${dpr}`, led, dpr, cssSize, px, sheet };
@@ -312,9 +311,9 @@ function rebuildMatrixBackground(surface, cssW, cssH, dpr, atlas, pad, gap, cell
   bg.height = Math.floor(cssH * dpr);
   const bctx = bg.getContext("2d", { alpha: false });
   bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  bctx.fillStyle = "#08090a";
+  bctx.fillStyle = "#07080a";
   bctx.fillRect(0, 0, cssW, cssH);
-  bctx.fillStyle = "#16181a";
+  bctx.fillStyle = "#14161c";
   for (let y = 0; y < HEIGHT; y++) {
     for (let x = 0; x < WIDTH; x++) {
       const cx = pad + x * (cellW + gap) + cellW / 2;
@@ -341,13 +340,13 @@ function drawMatrix(ctx, canvas, pixels) {
     return;
   }
 
-  const pad = 6;
-  const gap = 2;
+  const pad = 8;
+  const gap = 3;
   const usableW = cssW - pad * 2;
   const usableH = cssH - pad * 2;
   const cellW = (usableW - gap * (WIDTH - 1)) / WIDTH;
   const cellH = (usableH - gap * (HEIGHT - 1)) / HEIGHT;
-  const led = Math.min(cellW, cellH) * 0.38;
+  const led = Math.min(cellW, cellH) * 0.42;
   const atlas = ensureLedAtlas(led, dpr);
   const layoutKey = `${pixelW}x${pixelH}|${atlas.key}|${cssW.toFixed(2)}x${cssH.toFixed(2)}`;
   if (resized || surface.key !== layoutKey) {
@@ -568,30 +567,14 @@ function toast(text, { kind = "", duration = 1500 } = {}) {
 
 function setFocus(side, { rebuild = true } = {}) {
   focus = side;
-  if (wellTarget !== "linked") wellTarget = side;
   document.querySelectorAll(".module").forEach((mod) => {
     mod.classList.toggle("focused", mod.dataset.side === side);
   });
-  paintWellTarget();
   updateRailLabels();
   if (rebuild) {
     lastLibKey = "";
     maybeRenderLibrary();
   }
-}
-
-function paintWellTarget() {
-  document.querySelectorAll(".target-btn").forEach((btn) => {
-    const on = (btn.dataset.target || "") === wellTarget;
-    btn.classList.toggle("on", on);
-    btn.setAttribute("aria-pressed", on ? "true" : "false");
-  });
-}
-
-function setWellTarget(target) {
-  wellTarget = target === "linked" || target === "right" ? target : "left";
-  if (wellTarget !== "linked") setFocus(wellTarget);
-  else paintWellTarget();
 }
 
 // Move DOM focus onto a well's bezel so a card or button that was just clicked
@@ -840,7 +823,7 @@ function acceptSearch(assignIt) {
   lastLibKey = "";
   updateSearchChrome();
   maybeRenderLibrary();
-  if (assignIt) assign(wellTarget === "linked" ? "left" : focus, match.id);
+  if (assignIt) assign(focus, match.id);
 }
 
 const ROW_GAP = 8;
@@ -1197,7 +1180,7 @@ function buildCard(rail, item) {
     badge.setAttribute("aria-pressed", on ? "true" : "false");
     badge.addEventListener("click", (event) => {
       event.stopPropagation();
-      assign(side, item.id, true);
+      assign(side, item.id);
       // A mouse click leaves the keyboard on the well it just filled, not on the badge.
       if (event.detail > 0) focusWell(side);
     });
@@ -1213,7 +1196,7 @@ function buildCard(rail, item) {
       toggleGroupItem(item, !inGroup);
       return false;
     }
-    assign(wellTarget === "linked" ? "left" : clickSide || focus, item.id);
+    assign(clickSide || focus, item.id);
     return true;
   };
   card.addEventListener("click", (event) => {
@@ -1283,7 +1266,7 @@ function bindDropTargets() {
       dragKind = "";
       dragId = "";
       if (id) {
-        assign(side, id, true);
+        assign(side, id);
         focusWell(side);
       }
     });
@@ -2161,27 +2144,7 @@ function clearOverlay(side) {
   overlayOn[side].fill(0);
 }
 
-async function assign(side, id, explicitSide) {
-  const linked = wellTarget === "linked" && !explicitSide && id !== "video-gif" && id !== "video-span";
-  if (linked) {
-    setFocus(side === "right" ? "right" : "left", { rebuild: false });
-    wellTarget = "linked";
-    paintWellTarget();
-    pendingAnim.left = id;
-    pendingAnim.right = id;
-    state.left_anim = id;
-    state.right_anim = id;
-    clearOverlay("left");
-    clearOverlay("right");
-    lastLibKey = "";
-    maybeRenderLibrary();
-    showMarqueeFields();
-    showVideoPanel();
-    toast(`${animName(id)} → both wells`);
-    await post("/api/animation", { side: "left", id });
-    await post("/api/animation", { side: "right", id });
-    return;
-  }
+async function assign(side, id) {
   setFocus(side);
   pendingAnim[side] = id;
   state[`${side}_anim`] = id;
@@ -2213,8 +2176,8 @@ function showMarqueeFields() {
 
 function ledFromEvent(canvas, event) {
   const rect = canvas.getBoundingClientRect();
-  const pad = 6;
-  const gap = 2;
+  const pad = 8;
+  const gap = 3;
   const usableW = Math.max(1, rect.width - pad * 2);
   const usableH = Math.max(1, rect.height - pad * 2);
   const cellW = (usableW - gap * (WIDTH - 1)) / WIDTH;
@@ -2386,7 +2349,7 @@ function continueDraw(event) {
 
 function onDocPointerDown(event) {
   if (helpOpen()) return;
-  if (event.target && event.target.closest && event.target.closest(".card, .badge, .heart, .card-add, .group-add, .selection-done, .selection-bar, .filing-banner, input, textarea, button, label, .meter, .random-btn, .reload-btn, .swap-btn, .search-wrap, .search-fill, .type-filter, .type-filters, .stage-tools, .well-target, .groups, .group-bubble, .group-new, .group-random, .group-delete, .group-composer, .group-select, .scenes, .scene-chip, .scene-composer, .idle-ctl, .module-tools, .first-run, .toasts, .sheet-scrim, .engine-stopped, .video-panel")) {
+  if (event.target && event.target.closest && event.target.closest(".card, .badge, .heart, .card-add, .group-add, .selection-done, .selection-bar, .filing-banner, input, textarea, button, label, .meter, .random-btn, .reload-btn, .swap-btn, .search-wrap, .search-fill, .type-filter, .type-filters, .stage-tools, .groups, .group-bubble, .group-new, .group-random, .group-delete, .group-composer, .group-select, .scenes, .scene-chip, .scene-composer, .idle-ctl, .module-tools, .first-run, .toasts, .sheet-scrim, .engine-stopped, .video-panel")) {
     return;
   }
   if (typeof event.button === "number" && event.button === 1) return;
@@ -2975,15 +2938,6 @@ if (typeFilters) {
     const btn = event.target && event.target.closest && event.target.closest(".type-filter");
     if (!btn) return;
     setKindFilter(btn.dataset.kind || "");
-  });
-}
-
-const wellTargetEl = document.getElementById("well-target");
-if (wellTargetEl) {
-  wellTargetEl.addEventListener("click", (event) => {
-    const btn = event.target && event.target.closest && event.target.closest(".target-btn");
-    if (!btn) return;
-    setWellTarget(btn.dataset.target || "left");
   });
 }
 
