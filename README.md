@@ -139,6 +139,10 @@ That removes the `led-matrix` launcher, the app-menu entry, and the icon. It doe
 - **Quit** shuts the background engine down. If the control window stays open, it shows that the engine stopped — close it and relaunch Matrix Deck to start again.
 - **Omarchy themes:** on Omarchy/Arch the control chrome (buttons, type chips, group bubbles, hearts, sliders, selection, focus rings) follows the active theme in `~/.config/omarchy/current/theme` or `~/.local/state/omarchy/current/theme`. Colors come from `colors.toml`, or from Alacritty / Kitty / Waybar when that file is missing. Switching themes updates the window live — no restart. **The app background stays black**; theme wallpaper and light theme backgrounds are not painted onto the page. Without Omarchy (Windows, macOS, a plain VM) the UI keeps the original amber accents.
 
+### What's new in 2.11.0
+
+- Windows, Mac, Linux, and Arch wells redrawn at 9×34: a four-pane Windows emblem, a true bitten Apple, pixel-art Tux with a real blink, and a symmetric Arch chevron.
+
 ### What's new in 2.10.0
 
 - New **Video** type: play a GIF or video on one well (**Separate**) or span both wells as one 18×34 canvas (**Together**). Six original sample GIFs are built in, so the Video chip plays something immediately. Upload your own clips from the player panel. GIFs decode in-process; MP4/WebM/MOV need optional `ffmpeg`.

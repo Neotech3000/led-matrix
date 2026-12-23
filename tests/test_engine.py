@@ -849,7 +849,8 @@ class EngineTests(unittest.TestCase):
     def test_web_assets_exist(self):
         html = (WEB_ROOT / "index.html").read_text()
         self.assertIn("LED Matrix", html)
-        self.assertIn("?v=2.10.0", html)
+        self.assertIn("?v=2.11.0", html)
+        self.assertNotIn("?v=2.10.0", html)
         self.assertNotIn("?v=2.9.2", html)
         self.assertNotIn("?v=2.9.1", html)
         self.assertNotIn("?v=2.9.0", html)
