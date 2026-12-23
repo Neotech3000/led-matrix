@@ -499,101 +499,160 @@ def _fountain(self, dt, canvas):
 
 # ----- OS marks --------------------------------------------------------------
 
-WINDOWS_PANES = (
-    (1, 11, 3, 4),
-    (5, 10, 3, 4),
-    (1, 16, 3, 4),
-    (5, 15, 3, 4),
-)
+# 3-wide panes, 1-px cross mullion, 1-px side margin. 7+1+7 rows of vertical
+# presence so the emblem reads on the tall 9×34 well.
+WINDOWS_LEFT = (1, 2, 3)
+WINDOWS_RIGHT = (5, 6, 7)
+WINDOWS_TOP = tuple(range(9, 16))
+WINDOWS_BOTTOM = tuple(range(17, 24))
+WINDOWS_MULLION_X = 4
+WINDOWS_MULLION_Y = 16
 
+# Pixel-art Tux. @ body, # mid, + beak, : belly, E eye. 9×16, feet on the last rows.
 TUX = (
-    "...@@@...",
-    "..@@@@@..",
-    ".@@@.@@@.",
-    ".@@...@@.",
-    "..@@@@@..",
+    "..#####..",
+    ".#######.",
+    "##E###E##",
+    "#########",
+    ".##+++##.",
+    "..##+##..",
     "...###...",
+    "..#####..",
+    ".##:::##.",
+    "##:::::##",
+    "##:::::##",
+    ".##:::##.",
+    "..#####..",
+    ".##...##.",
+    "###...###",
+    "##.....##",
+)
+TUX_EYES = ((2, 2), (6, 2))
+
+# True Apple silhouette: angled leaf, solid body, concave bite on the right.
+APPLE = (
+    "......#..",
+    ".....##..",
+    "....##...",
+    "..#####..",
+    ".#######.",
+    "########.",
+    "#######..",
+    "#####....",
+    "######...",
+    "#######..",
+    "########.",
+    ".#######.",
+    "..#####..",
     "...###...",
-    "..@@@@@..",
-    ".@@@.@@@.",
-    ".@@+++@@.",
-    ".@@+++@@.",
-    ".@@+++@@.",
-    ".@@+++@@.",
-    ".@@@@@@@.",
-    "..@@@@@..",
-    "..@@.@@..",
-    ".@@@.@@@.",
-    ".@@...@@.",
 )
 
-APPLE = (
-    "....#....",
-    "...##....",
-    "..@@@@@..",
-    ".@@@@@@@.",
-    ".@@@.@@@.",
-    ".@@...@@.",
-    ".@@@.@@@.",
-    ".@@@@@@@.",
-    "..@@@@@..",
-    "...@@@...",
-)
+# Symmetric Arch chevron with a clean inner cutout. Drawn, not stamped, so
+# left/right stay mirrored around x=4. The ridge widens quickly so the mark
+# reads as the Arch A, not a bottle.
+ARCH_PEAK = 8
+ARCH_BASE = 26
+
+
+def _tone_char(ch: str) -> int:
+    return {"@": 230, "#": 190, "+": 255, ":": 150, "*": 140, "E": 40, ".": 0, " ": 0}.get(ch, 0)
+
+
+def _stamp_subpixel(canvas, rows: tuple[str, ...], ox: float, oy: int, tones: dict[str, int] | None = None) -> None:
+    """Stamp a sprite with a fractional x offset so motion is a brightness slide, not a 1-px hop."""
+    palette = tones or {}
+    nearest = int(round(ox))
+    frac = ox - nearest
+    ghost = abs(frac)
+    ghost_dir = 1 if frac > 0 else -1
+    for dy, row in enumerate(rows):
+        y = oy + dy
+        for dx, ch in enumerate(row):
+            value = palette.get(ch, _tone_char(ch))
+            if value <= 0:
+                continue
+            canvas.blend(nearest + dx, y, value)
+            if ghost > 0.04:
+                canvas.blend(nearest + dx + ghost_dir, y, clamp(value * ghost * 0.55))
 
 
 def _windows(self, dt, canvas):
-    """Four-pane Windows flag, panes breathing out of phase — not a flash."""
+    """Four-pane Windows emblem with a 1-px cross and a diagonal light wave."""
     canvas.clear(0)
-    t = self.t * 0.55
-    for i, (x0, y0, w, h) in enumerate(WINDOWS_PANES):
-        glow = 0.5 + 0.5 * (0.5 + 0.5 * math.sin(t + i * 1.57))
-        v = clamp(80 + 160 * glow)
-        for y in range(y0, y0 + h):
-            for x in range(x0, x0 + w):
-                canvas.set(x, y, v)
+    wave_t = self.t * 1.15
+    breath = 0.88 + 0.12 * math.sin(self.t * 0.65)
+    panes = (
+        (WINDOWS_LEFT, WINDOWS_TOP),
+        (WINDOWS_RIGHT, WINDOWS_TOP),
+        (WINDOWS_LEFT, WINDOWS_BOTTOM),
+        (WINDOWS_RIGHT, WINDOWS_BOTTOM),
+    )
+    for xs, ys in panes:
+        for y in ys:
+            for x in xs:
+                diag = 0.5 + 0.5 * math.sin(wave_t - (x + y) * 0.42)
+                canvas.set(x, y, clamp((118 + 122 * diag) * breath))
+    mullion = clamp(36 + 18 * (0.5 + 0.5 * math.sin(self.t * 0.8)))
+    for y in WINDOWS_TOP + (WINDOWS_MULLION_Y,) + WINDOWS_BOTTOM:
+        canvas.set(WINDOWS_MULLION_X, y, mullion)
+    for x in WINDOWS_LEFT + (WINDOWS_MULLION_X,) + WINDOWS_RIGHT:
+        canvas.set(x, WINDOWS_MULLION_Y, mullion)
 
 
 def _linux(self, dt, canvas):
     canvas.clear(0)
-    sway = int(round(math.sin(self.t * 0.7)))
-    oy = 8
-    _stamp(canvas, TUX, 0, oy, sway)
-    if (self.t % 4.8) < 0.18:
-        canvas.set(4 + sway, oy + 2, 210)
-        canvas.set(3 + sway, oy + 3, 210)
-        canvas.set(4 + sway, oy + 3, 210)
-        canvas.set(5 + sway, oy + 3, 210)
+    sway = 0.28 * math.sin(self.t * 0.85)
+    oy = 9
+    blink = (self.t % 3.6) < 0.16
+    tones = {"E": 150 if blink else 28, "#": 196, "+": 245, ":": 172}
+    _stamp_subpixel(canvas, TUX, sway, oy, tones)
+    eye_x = int(round(sway))
+    for ex, ey in TUX_EYES:
+        canvas.set(ex + eye_x, oy + ey, 150 if blink else 18)
 
 
 def _arch(self, dt, canvas):
-    """Arch spike / A — light climbs the mountain, then holds."""
+    """Symmetric Arch chevron: filled ridge, clean inner cutout, upward shimmer."""
     canvas.clear(0)
-    peak, base = 6, 27
-    climb = (0.5 + 0.5 * math.sin(self.t * 0.45)) * (base - peak)
+    peak, base = ARCH_PEAK, ARCH_BASE
+    span = base - peak
+    shimmer = peak + (0.5 + 0.5 * math.sin(self.t * 0.7)) * span
+    pulse = 0.92 + 0.08 * math.sin(self.t * 1.05)
+    # Reach full 9-px width in the first third, then hold the legs.
+    widen = 7
+    hole_top = peak + 5
     for y in range(peak, base + 1):
-        half = int(round((y - peak) * 4.0 / (base - peak)))
-        lit = (base - y) <= climb + 1
-        edge = 220 if lit else 40
-        canvas.blend(4 - half, y, edge)
-        canvas.blend(4 + half, y, edge)
-        if 2 <= half <= 3 and y > peak + 8:
-            inner = half - 2
-            canvas.blend(4 - inner, y, clamp(edge * 0.45))
-            canvas.blend(4 + inner, y, clamp(edge * 0.45))
-    canvas.blend(4, peak, 255)
+        half = min(4, int(round((y - peak) * 4.0 / widen)))
+        dist = abs(y - shimmer)
+        glow = math.exp(-(dist * dist) / 12.0)
+        fill = clamp((86 + 154 * glow) * pulse)
+        hole_half = 0
+        if y >= hole_top:
+            hole_half = min(2, 1 + (y - hole_top) // 4)
+        for x in range(4 - half, 4 + half + 1):
+            if hole_half > 0 and abs(x - 4) < hole_half:
+                continue
+            edge = abs(x - 4) == half
+            canvas.set(x, y, fill if edge or half <= 1 else clamp(fill * 0.78))
+    canvas.set(4, peak, 255)
 
 
 def _mac(self, dt, canvas):
     canvas.clear(0)
-    oy = 12
+    oy = 10
     _stamp(canvas, APPLE, 0, oy)
-    shine = int((self.t * 3.2) % 16) - 2
+    # Continuous diagonal specular: a bright band along x+y, wrapping smoothly.
+    travel = (self.t * 7.5) % 22.0
     for dy, row in enumerate(APPLE):
-        if abs(dy - shine) > 1:
-            continue
+        y = oy + dy
         for dx, ch in enumerate(row):
-            if ch not in " .":
-                canvas.blend(dx, oy + dy, 255)
+            if ch in " .":
+                continue
+            band = abs((dx + dy) - travel)
+            if band > 1.6:
+                continue
+            shine = 255 if band < 0.7 else 230
+            canvas.blend(dx, y, shine)
 
 
 PAINTS = {
@@ -648,10 +707,10 @@ SPECS = [
 ]
 
 OS_SPECS = [
-    ("om-windows", "Windows", "The four-pane flag, breathing pane by pane.", _windows, "windows"),
-    ("om-linux", "Linux", "Tux on the well, a slow waddle, no strobe.", _linux, "linux"),
-    ("om-arch", "Arch", "The Arch spike — light climbs the mountain.", _arch, "arch"),
-    ("om-mac", "Mac", "A bitten apple with a slow shine.", _mac, "mac"),
+    ("om-windows", "Windows", "The four-pane emblem, 1-px cross, diagonal light wave.", _windows, "windows"),
+    ("om-linux", "Linux", "Pixel-art Tux with a real blink and a smooth waddle.", _linux, "linux"),
+    ("om-arch", "Arch", "The Arch chevron — symmetric ridge, inner cutout, upward shimmer.", _arch, "arch"),
+    ("om-mac", "Mac", "A true bitten apple with a diagonal specular glint.", _mac, "mac"),
 ]
 
 
